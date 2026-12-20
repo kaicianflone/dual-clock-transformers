@@ -1,0 +1,23 @@
+{
+  "campaign": "option_1k_ssmax_2x2_factorial",
+  "gpu_type": "NVIDIA H100 80GB HBM3",
+  "gpu_count": 2,
+  "cost_per_hr_usd": 8.78,
+  "launched_utc": "2026-12-20T17:42:59Z",
+  "terminated_utc": "2026-12-20T19:23:39Z",
+  "uptime_seconds": 6023,
+  "estimated_spend_usd": 14.6894,
+  "authorized_budget_usd": 20.0,
+  "within_budget": true,
+  "n_runs_completed": 6,
+  "cost_per_run_usd": 2.4482,
+  "verify_clean": {
+    "checked_utc": "2026-12-20T19:23:39Z",
+    "campaign_pods_remaining": [],
+    "campaign_volumes_remaining": [],
+    "zero_campaign_pods": true,
+    "zero_campaign_volumes": true
+  },
+  "zero_campaign_pods": true,
+  "zero_campaign_volumes": true
+}

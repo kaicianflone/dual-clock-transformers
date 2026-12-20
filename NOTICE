@@ -1,0 +1,28 @@
+Dual-Clock Transformers (Dual-Clock-D4H-30M)
+Copyright 2026 Kai Cianflone (Independent Researcher)
+
+This release uses dual open licensing to separate software/weights from research
+writing and empirical artifacts:
+
+1. Apache License, Version 2.0 (see LICENSE):
+   - Original model architecture implementations (dual_clock/, v1/**)
+   - Training, evaluation, DAS, figure-generation, and audit scripts
+   - Forced single-digit BPE tokenizer artifacts (data/tokenizer.json, subject to
+     FineWeb-Edu ODC-BY 1.0 attribution in THIRD_PARTY_NOTICES.md)
+   - Released Dual-Clock-D4H-30M FP32 model checkpoints and frozen 6d DAS bases
+
+2. Creative Commons Attribution 4.0 International (CC BY 4.0; see LICENSE-CC-BY-4.0):
+   - Preprint manuscript (paper/main.tex, paper/Dual_Clock_Transformers_Preprint.pdf,
+     paper/Dual_Clock_Transformers_arXiv_source.tar.gz)
+   - Original vector and raster figures (paper/figures/*)
+   - Original experimental evaluation JSONs, summary data, and provenance manifests
+     (paper/master_data.json, results/**/*.json)
+   - Research documentation (MODEL_CARD.md, REPRODUCIBILITY.md)
+
+3. Third-Party Datasets and Dependencies:
+   - FineWeb-Edu (HuggingFaceFW/fineweb-edu) is licensed under ODC-BY 1.0 (used for
+     English language pretraining, validation, and BPE tokenizer fitting).
+   - WikiText-2 (Salesforce/wikitext, wikitext-2-raw-v1, test split) is licensed under
+     CC BY-SA 3.0 and was used EXCLUSIVELY for held-out perplexity evaluation (never
+     for model training or tokenizer fitting).
+   - See THIRD_PARTY_NOTICES.md for complete attributions and dependency licenses.

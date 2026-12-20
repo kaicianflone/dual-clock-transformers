@@ -1,0 +1,7 @@
+# Ensure deterministic LF line endings across Linux, macOS, and Windows so SHA256SUMS verifies bit-identically.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.pt binary
+*.safetensors binary
+*.gz binary

@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use Dual-Clock Transformers, Dual-Clock-D4H-30M checkpoints, or the causal carry evaluation suite in your research, please cite the preprint below."
+type: software
+title: "Dual-Clock Transformers: Positional Symmetry and Length-Generalizing Causal Carry Representations"
+version: "1.0.0"
+date-released: "2026-12-20"
+license: Apache-2.0
+authors:
+  - family-names: "Cianflone"
+    given-names: "Kai"
+    affiliation: "Independent Researcher"
+repository-code: "https://github.com/kaicianflone/dual-clock-transformers"
+url: "https://huggingface.co/kfrancesco1/dual-clock-transformers"
+keywords:
+  - transformers
+  - positional-encoding
+  - rotary-position-embedding
+  - mechanistic-interpretability
+  - causal-abstraction
+  - distributed-alignment-search
+  - length-generalization
+  - arithmetic
+preferred-citation:
+  type: article
+  title: "Dual-Clock Transformers: Positional Symmetry and Length-Generalizing Causal Carry Representations"
+  authors:
+    - family-names: "Cianflone"
+      given-names: "Kai"
+      affiliation: "Independent Researcher"
+  year: 2026
+  month: 12
+  notes: "Independent research preprint. Code and weights licensed under Apache-2.0; manuscript, figures, and experimental artifacts licensed under CC-BY-4.0."
+  url: "https://github.com/kaicianflone/dual-clock-transformers"

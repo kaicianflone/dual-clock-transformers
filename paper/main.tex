@@ -1,0 +1,777 @@
+\documentclass[10pt]{article}
+
+\usepackage[margin=0.82in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{placeins}
+\usepackage{natbib}
+\usepackage{xurl}
+\usepackage{hyperref}
+\usepackage[nameinlink,noabbrev]{cleveref}
+\usepackage{fancyhdr}
+
+\definecolor{navy}{RGB}{0, 75, 122}
+\definecolor{slate}{RGB}{80, 90, 100}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=navy,
+  citecolor=navy,
+  urlcolor=navy,
+  pdftitle={Dual-Clock Transformers: Positional Symmetry and Length-Generalizing Causal Carry Representations},
+  pdfauthor={Kai Cianflone}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{slate}\textit{Dual-Clock Transformers: Positional Symmetry and Length-Generalizing Causal Carry Representations}}
+\fancyhead[R]{\small\color{slate}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{13pt}
+
+% Balanced float parameters to avoid sparse float-only pages
+\renewcommand{\topfraction}{0.88}
+\renewcommand{\bottomfraction}{0.80}
+\renewcommand{\textfraction}{0.10}
+\renewcommand{\floatpagefraction}{0.75}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\1}{\mathbf{1}}
+\newcommand{\DfourH}{\textnormal{\textsc{Dual-Clock D4H}}}
+\newcommand{\FullRoPE}{\textnormal{\textsc{Full-RoPE}}}
+\newcommand{\PureIso}{\textnormal{\textsc{Pure-IsoRoPE}}}
+\newcommand{\pp}{\,\text{pp}}
+
+\title{\vspace{-1.4em}\textbf{Dual-Clock Transformers: Positional Symmetry and\\Length-Generalizing Causal Carry Representations}}
+\author{
+  \textbf{Kai Cianflone}\\
+  Independent Researcher
+}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{plain}
+
+\begin{abstract}
+Standard Rotary Position Embeddings (RoPE) support strong language modeling, yet Transformers trained jointly on prose and arithmetic fail beyond their training digit length. Omitting positional encodings (NoPE) restores extrapolation at a sharp English perplexity penalty, exposing a conflict between sequential order and place-value alignment. This paper tests whether decoupling these coordinate symmetries shapes both mixed-domain generalization and the emergence of selectively controllable internal representations.
+
+This work introduces \textbf{Dual-Clock D4H} ($29.91\text{M}$ parameters; $+0.04\%$ over \FullRoPE{}), combining a digit-frozen linguistic clock, a per-operand numerical clock with isolated Digit-RoPE and NoPE heads, Log-SSMax scaling, and a $\Z_{24}$ Fourier ring (omitted in strictly shift-invariant \PureIso{}). Trained on $600\text{M}$ mixed tokens (85\% FineWeb-Edu, 15\% 4--7 digit least-significant-digit arithmetic), \DfourH{} reaches $88.6\%$ mean ($92.5\%$ median) 8-digit and $74.0\%$ 9-digit exact match across 10 seeds, falling to $4.1\%$ ($16.1\%$ teacher-forced digits) at 16 digits. A $2\times 2$ Architecture $\times$ Log-SSMax factorial (3 paired seeds, 12 runs) shows Log-SSMax drives English perplexity gains (\FullRoPE{} $23.52\to 22.93$, still $2.3\%$ on 8d), while \DfourH{} $+$Log-SSMax preserves near-parity fluency ($23.12$, $+0.84\%$ vs.\ NoPE's $+8.1\%$) at $91.3\%$ 8d accuracy ($75.2\%$ without Log-SSMax).
+
+Mechanistically, tied in-distribution accuracy ($99.93\%$--$99.99\%$) does not imply equivalent causal organization, and the Dual-Clock positional architecture---independently of Log-SSMax---drives controllability. Distributed Alignment Search fitted on 6-digit sums isolates an 8D Layer~4 carry subspace ($1.56\%$ of dimensions; $\cos=0.84$ with the natural difference-in-means direction) transferring zero-shot to 9--16 digits ($81.6\%$ 10-seed 9d flip, $0.1\%$ copy, $0.2\%$ random; $77.6\%$--$79.4\%$ at $j\ge 7,8$; $79.1\%$ on propagated carries). Best-layer 6d DAS stays $83.3\%$--$84.2\%$ for \DfourH{} vs.\ $39.4\%$--$40.8\%$ for \FullRoPE{} (same-carry non-interference $97.1\%$--$99.3\%$ vs.\ $54.1\%$--$55.4\%$). Multi-column cascades reveal token-mediated propagation across all four arms ($0/6{,}922$ \DfourH{}, $0/2{,}622$ \FullRoPE{} 6--9d, and $0/885$ multi-layer forced-clean-digit trials), with off-manifold forcing consistent with a maximum-margin boundary near $a_j+b_j-d_j\approx 4.5$. Findings are scoped to 30M LSD models ($0.0\%$ on unseen wrappers and 24--100 digits).
+\end{abstract}
+
+%======================================================================
+\section{Introduction}
+\label{sec:intro}
+%======================================================================
+
+Autoregressive Transformers readily master multi-digit arithmetic within their training distribution, yet routinely collapse when evaluated on a single additional digit \citep{jelassi2023length,kazemnejad2023impact}. In \emph{pure arithmetic} Transformers, specialized positional schemes such as Abacus embeddings \citep{mcleish2024transformers} and Position Coupling \citep{cho2024position} overcome this barrier, extrapolating from 20--30 digits to 100--200 digits. In mixed natural-language models, however, linguistic syntax relies heavily on sequential relative order via Rotary Position Embeddings \citep[RoPE;][]{su2024roformer}. Training one Transformer jointly on prose and arithmetic exposes a sharp structural conflict: standard RoPE supplies sequence-distance shortcuts that achieve $99.9\%$ in-distribution (ID) accuracy while collapsing to $0\%$ out-of-distribution (OOD), whereas omitting positional encodings entirely (NoPE) restores arithmetic extrapolation while degrading held-out English perplexity (PPL) by $+8.1\%$.
+
+This study investigates whether that behavioral trade-off reflects a deeper representational mismatch---and tests a broader mechanistic hypothesis in a controlled arithmetic setting:
+\begin{quote}
+\emph{Can task-aligned architectural symmetries influence how neural networks organize learned computations into selectively controllable and transferable internal representations?}
+\end{quote}
+To separate exact algebraic symmetry from empirical extrapolation early, this paper distinguishes two Dual-Clock variants: \textbf{\PureIso{}}, which satisfies exact independent per-document digit-clock shift invariance over $\R$, and the primary hybrid architecture \textbf{\DfourH{}}, which adds a periodic $\Z_{24}$ Fourier ring to strengthen 8--16 digit extrapolation at the cost of relaxing $\Z$-invariance to $\Z_{24}$ periodicity. Through a controlled study at the $30\text{M}$-parameter scale ($600\text{M}$ mixed tokens per run: 85\% FineWeb-Edu, 15\% strictly 4--7 digit least-significant-digit [LSD] addition and subtraction; $N$d denotes $N$-digit problems), this work establishes three interconnected contributions (\Cref{fig:hero}):
+
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_hero_dissociation_and_pareto.pdf}
+  \caption{\textbf{Overview of main results.} \textbf{(a) Mixed-LM language--extrapolation frontier and $2\times 2$ Log-SSMax separation (30M params, 600M tokens).} Dashed vectors connect paired $-$Log-SSMax and $+$Log-SSMax arms (3 paired seeds$^\star$, \texttt{Proc-FC}): adding Log-SSMax to \FullRoPE{} shifts perplexity left ($23.52\to 22.93$) with zero 9d gain ($0.2\%\to 0.1\%$), whereas \DfourH{} jumps vertically without Log-SSMax ($52.6\%$ at $23.34$ PPL) and shifts up-left synergistically with Log-SSMax ($78.9\%$ at $23.12$ PPL; $74.0\%$ unbiased 10-seed mean with 95\% CI), avoiding Pure NoPE's $+1.89$ PPL English penalty (noting cross-curriculum differences between \texttt{orig}, \texttt{MFFC-6}, and \texttt{Proc-FC}; \Cref{tab:factorial,tab:matched}). \textbf{(b) Three-way carry propagation dissociation (9d OOD, \DfourH{} $+$Log-SSMax 3-seed$^\star$ mean).} A single frozen 6d-trained Layer~4 DAS patch triggers exact multi-column cascades across 2--5 columns ($m=1\text{--}4$: $80.5\%\text{--}83.6\%$, vs.\ $0.0\%$ random control and $0.35\%\text{--}2.87\%$ total same-carry corruption, of which $\le 1.45\%$ are spurious carry flips). Forcing the flipped digit without patching reproduces cascades at $99.7\%\text{--}100.0\%$, whereas patching Layer~4 (keeping diverged Layers~5--8 KV caches intact) while forcing the clean digit yields \textbf{0.0\%} downstream cascade ($0/6{,}922$ valid \DfourH{} $\pm$Log-SSMax trials; $0/2{,}622$ valid \FullRoPE{} $\pm$Log-SSMax 6d--9d trials).}
+  \label{fig:hero}
+\end{figure}
+
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Mechanistic controllability gap at tied ID accuracy, isolated from Log-SSMax (\Cref{sec:das,sec:contrast}; centerpiece).} Parameter-matched architectures tied at $99.93\%\text{--}99.99\%$ ID accuracy learn strikingly different internal causal organizations, and a complete $2\times 2$ Architecture $\times$ Log-SSMax factorial confirms that \emph{the Dual-Clock positional architecture---independently of Log-SSMax---drives this gap}. Using anti-copy cross-operand Distributed Alignment Search \citep[DAS;][]{geiger2024finding} trained exclusively on 6d ID sums, a frozen 8-dimensional Layer~4 subspace ($1.56\%$ of residual dimensions, $\cos=0.84$ with the natural difference-in-means carry direction) transfers zero-shot under teacher-forced prefixes across 9d--16d OOD sums ($81.6\%$ 10-seed 9d mean, $0.1\%$ donor copy, $0.2\%$ random control), strictly beyond-training columns $j\ge 7, 8$ ($77.6\%\text{--}79.4\%$ mean; $100.0\%$ at rank~1 on staged-readout \texttt{s4209}$^\star$), and propagated carries ($a_{j-1}+b_{j-1}=9$, $79.1\%$ 9d mean). Best-layer (L1--L8) 6d DAS remains $84.2\%$ (\DfourH{} $-$Log-SSMax) and $83.3\%$ (\DfourH{} $+$Log-SSMax) vs.\ $39.4\%$ (\FullRoPE{} $-$Log-SSMax) and $40.8\%$ (\FullRoPE{} $+$Log-SSMax), with 6d L4 same-carry unchanged rates of $94.4\%\text{--}96.9\%$ vs.\ $41.1\%\text{--}48.9\%$.
+  \item \textbf{Dual-Clock architecture, formal shift symmetry, $2\times 2$ fluency--extrapolation separation, and stopping diagnosis (\Cref{sec:arch,sec:pareto}).} Separating a digit-frozen linguistic clock ($p_{\mathrm{text}}$) from a per-operand numerical clock ($p_d$) yields exact per-document digit-shift invariance for \PureIso{} (\Cref{prop:shift}; verified to $1.42\times 10^{-14}$ max abs / $8.15\times 10^{-16}$ rel in unbroken IEEE-754 FP64, resolving an initial FP32-downcast artifact). In the $2\times 2$ factorial, Log-SSMax accounts for absolute perplexity gains ($23.52\to 22.93$ FW PPL on \FullRoPE{} with zero OOD benefit) while interacting synergistically with \DfourH{} on extrapolation ($75.2\%\to 91.3\%$ 8d; $52.6\%\to 78.9\%$ 9d) at near-parity English fluency ($+0.19$ FW PPL / $+0.84\%$ vs.\ \FullRoPE{} $+$Log-SSMax). Across 10 independent seeds, \DfourH{} reaches $88.6\%$ 8d and $74.0\%$ 9d exact match ($23.19$ FW / $33.22$ WT2), while isolating trailing-digit stopping errors as responsible for $48.2\%$ ($311/645$) of 12d and $74.5\%$ ($239/321$) of 16d digit-correct failures.
+  \item \textbf{Token-mediated carry propagation, readout-depth geometry, and calibrated partial necessity (\Cref{sec:cascade,sec:geometry,sec:ablation}).} Multi-column cascades ($m=0\text{--}4$) expose a clean three-way dissociation across \emph{all four $2\times 2$ arms} ($0/6{,}922$ valid \DfourH{} $\pm$Log-SSMax trials and $0/2{,}622$ \FullRoPE{} $\pm$Log-SSMax 6d--9d trials under Layer~4 patching, plus $0.0\%$ under simultaneous \texttt{L3+L4}/\texttt{L4+L5}/\texttt{L3+L4+L5} patching despite $36\%\text{--}97\%$ relative L5--L8 KV divergence). An off-manifold forced-digit grid ($d_j\in\{0,\dots,9\}$) reveals behavior consistent with a smooth maximum-margin linear comparator near $a_j+b_j-d_j \approx 4.5$. Layerwise sweeps corroborated by logit-lens trajectories (and confirmed out-of-sample when removing Log-SSMax shifts \texttt{s4209}$^\star$'s readout and 1D carry axis together from L5/L4 to L4/L3) link 1D vs.\ 4D--8D geometry to staged versus fused readout depth, while targeted mean-ablation establishes high $\pm 1$ error purity ($255/256 = 99.6\%$; $297/298 = 99.7\%$ out-of-sample $\mu$) alongside partial necessity and calibrated polysemantic English overlap.
+\end{enumerate}
+
+%======================================================================
+\section{Related Work}
+\label{sec:related}
+%======================================================================
+
+\paragraph{Positional encodings and arithmetic length generalization.}
+Standard Transformers with absolute or rotary embeddings \citep{su2024roformer} struggle to extrapolate beyond training lengths on algorithmic tasks \citep{jelassi2023length}. Randomized positional indices \citep{ruoss2023randomized} and reversed LSD digit formatting \citep{lee2024teaching} improve arithmetic sample efficiency and extrapolation, while omitting positional encodings \citep[NoPE;][]{kazemnejad2023impact} combined with Logarithmic Scalable-Softmax query scaling \citep[Log-SSMax;][]{nakanishi2025scalable} mitigates long-context attention dilution. Bilevel positional encoding \citep[BiPE;][]{he2024bipe} separates intra-segment and inter-segment clocks for long-context language extrapolation, whereas in dedicated arithmetic Transformers, Abacus embeddings \citep{mcleish2024transformers} extrapolate from 20 to 100 digits ($99\%$) by aligning place values and Position Coupling \citep{cho2024position} scales from 30 to 200 digits by sharing coordinates across aligned operand and answer positions. Scratchpad training \citep{nye2021show} similarly leverages generated tokens as explicit external working memory for multi-step computation. The present study combines per-operand digit indexing analogous to Abacus and Position Coupling with modality-isolated relative Digit-RoPE and a digit-frozen linguistic clock inside a \emph{joint} English--arithmetic language model (85\% FineWeb-Edu, 15\% arithmetic), and evaluates how positional decoupling affects \emph{causal mechanistic controllability} beyond behavioral accuracy.
+
+\paragraph{Causal abstraction and mechanistic interpretability of arithmetic.}
+Formal causal abstraction \citep{geiger2021causal} aligns high-level symbolic variables with neural activations via interchange interventions, extended to learned low-rank subspaces by Distributed Alignment Search \citep[DAS;][]{geiger2024finding} and Boundless DAS \citep{wu2023interpretability}. Methodological critiques have shown that activation patching is sensitive to corruption schemes and metrics \citep{zhang2024best} and that subspace interventions can create an ``interpretability illusion'' by activating dormant pathways misaligned with natural representations \citep{makelov2024subspace}---motivating direct natural-manifold alignment, propagated-carry, and necessity controls below. In arithmetic circuits, prior work uncovered Fourier algorithms in modular addition \citep{nanda2023progress}, causal mediation of arithmetic flow \citep{stolfo2023mechanistic}, parallel carry streams in single-layer addition Transformers \citep{quirke2024understanding}, and heuristic neuron ensembles in pretrained LLMs \citep{nikankin2025arithmetic}. In the ICML 2025 Mechanistic Interpretability Benchmark \citep[MIB;][]{mueller2025mib}, DAS on 2-digit MSD addition carries in pretrained billion-parameter LLMs (Gemma-2, Llama-3.1) achieved $54\%\text{--}56\%$ mean alignment (peak $65\%\text{--}69\%$), finding limited evidence for a cleanly factorized carry variable; note that MIB differs substantially in scale, MSD order, web pretraining, and multi-digit BPE tokenization, so its numbers are not directly benchmark-comparable to the controlled 30M LSD setting studied here. More recently, \citet{wang2025how} causally identified middle-layer attention heads mediating carry propagation in pretrained LLMs (e.g., Mistral-7B), and \citet{satariyan2026separators} demonstrated circular latent carry geometry and causal carry transplantation in dedicated multiplication Transformers with explicit separators. This study bridges architectural symmetry and causal abstraction in a matched mixed-domain LM, contrasting parameter-matched Dual-Clock and Full-RoPE models on identical shards, verifying cross-length and propagated-carry subspace transfer, mapping the off-manifold decision boundary of token-mediated carry recomputation, and linking emergent carry rank to staged versus fused readout depth.
+
+%======================================================================
+\section{Dual-Clock Architecture and Formal Symmetry}
+\label{sec:arch}
+%======================================================================
+
+Natural language and base-10 arithmetic obey incompatible positional symmetries. Linguistic syntax depends on relative sequential distance between words across a document, whereas positional arithmetic aligns the $j$-th least-significant digits $a_j, b_j, d_j$ regardless of total operand length $L$, even though their sequential separation grows linearly with $L$. When a standard RoPE Transformer trains on 4--7d sums, attention heads can exploit fixed sequence offsets $\Delta t \in \{L+1, L+2\}$ to achieve near-perfect ID accuracy while bypassing place-value alignment, collapsing at $L \ge 8$.
+
+\subsection{Architecture Specification}
+
+All models share an 8-layer Llama-style decoder backbone ($d_{\mathrm{model}}=512$, $H=8$ heads, $d_h=64$, SwiGLU feed-forward width $d_{\mathrm{ff}}=1408$, RMSNorm, tied embeddings, $\approx 29.9\text{M}$ parameters) over a custom $V=8{,}192$ BPE tokenizer with forced single-digit tokens (\texttt{0}--\texttt{9}). Let $m_t \in \{0,1\}$ indicate whether token $x_t$ is a decimal digit, determined strictly by vocabulary ID without external parsing. Given $x_1,\dots,x_T$, two deterministic clocks are computed per packed document (\Cref{fig:arch}a):
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Linguistic clock $p_{\mathrm{text}}(t)$:} increments by $1$ on non-digits ($m_t = 0$) and \emph{freezes} across contiguous digit spans ($m_t = 1$). Non-digit tokens such as \texttt{+}, \texttt{-}, \texttt{=}, and surrounding English words maintain invariant relative text-clock offsets regardless of operand digit length $L$.
+  \item \textbf{Numerical clock $p_d(t)$:} resets to $0$ at each maximal contiguous digit span and increments by $1$ across digits ($0, 1, \dots, L-1$ in LSD order), functionally aligning place values across operands and answer spans analogous to Abacus embeddings \citep{mcleish2024transformers} and Position Coupling \citep{cho2024position}. During training, $p_d$ is shifted by a per-document random integer $k \in \{0,\dots,23\}$ \citep[extending][]{ruoss2023randomized}; standard evaluation sets $k=0$ unless testing shift invariance.
+\end{itemize}
+
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_dual_clock_architecture.pdf}
+  \caption{\textbf{Architecture and candidate working-memory loop.} \textbf{(a) Dual-Clock Positional Architecture (\DfourH{}).} Layers~1--2 apply Digit-Masked Text RoPE ($\theta_{\mathrm{text}}=10{,}000$) only to non-digit tokens, preserving English fluency while removing sequence-offset shortcuts on digits. Layers~3--8 split heads equally between Modality-Isolated Relative Digit-RoPE ($\theta_d=250$, digit-to-digit only) and Global NoPE bridge heads; all layers apply per-head Log-SSMax scaling. Hybrid \DfourH{} adds a periodic $\Z_{24}$ Fourier ring to digit inputs; omitting this ring yields the strictly $\Z$-shift-invariant \PureIso{} variant. \textbf{(b) Candidate hybrid working-memory loop examined in \Cref{sec:cascade}.} Within step $j$, Layer~4 holds a low-rank carry subspace (8D, $\cos=0.84$ with $\Delta\mu_c$; 1D in staged seed \texttt{s4209}$^\star$) controlling emitted digit $d_j$ even on propagated carries ($a_{j-1}+b_{j-1}=9$). Between steps $j$ and $j+1$, downstream cascades require the appended discrete token $d_j$ rather than patched Layers~5--8 KV caches (a behavior shared by \FullRoPE{}), with off-manifold forcing consistent with a maximum-margin linear comparator near $a_j+b_j-d_j \approx 4.5$.}
+  \label{fig:arch}
+\end{figure}
+
+Using $(m_t, p_{\mathrm{text}}, p_d)$, \DfourH{} adds exactly $12{,}352$ parameters ($+0.0413\%$ over standard \FullRoPE{}: $29{,}905{,}472$ vs.\ $29{,}893{,}120$):
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Layers 1--2 (Digit-Masked Text RoPE):} Non-digit queries and keys receive RoPE($p_{\mathrm{text}}, \theta_{\mathrm{text}}=10{,}000$); digits receive identity $I$ (NoPE). Early linguistic syntax is preserved without leaking sequence distance across operand digits.
+  \item \textbf{Layers 3--8 (Split Modality-Isolated Heads + Log-SSMax):} The 8 heads split evenly into:
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+      \item \emph{Heads 1--4 (Modality-Isolated Digit-RoPE):} Digit-to-digit attention ($m_i=m_j=1$) applies RoPE($p_d, \theta_d=250$). Cross-modal digit$\leftrightarrow$non-digit pairs ($m_i\neq m_j$) are masked to $-\infty$, while non-digit queries attend causally over non-digits with identity rotation so pure prose remains intact.
+      \item \emph{Heads 5--8 (Global NoPE Bridge):} Unrotated global causal attention routing information between operators, prose, and digits. Across all 8 layers of \DfourH{}, queries receive per-head learnable Log-SSMax scaling $q_i \leftarrow (1 + \mathrm{clamp}(s_h,0,2)\log n_i)\,q_i$ \citep{nakanishi2025scalable} applied \emph{after} RoPE ($n_i\ge 1$: 1-based document position; $s_h$ initialized to $0.20$ in L1--L2 and $0.35$ in L3--L8; $64$ parameters total).
+    \end{itemize}
+  \item \textbf{Periodic Fourier Ring Embedding ($\Z_{24}$):} In hybrid \DfourH{}, digit embeddings receive a bias-free linear projection ($\R^{24\to 512}$, $12{,}288$ params) of $[\cos(2\pi \omega p_d / 24), \sin(2\pi \omega p_d / 24)]_{\omega=1}^{12} / \sqrt{12}$ (zero on non-digits). Note that at the Nyquist harmonic $\omega=12$, $\sin(\pi p_d)\equiv 0$ for all integer $p_d$, so 1 of the 24 input channels ($512$ of $12{,}288$ weights) is identically zero in implementation. Removing the Fourier ring entirely defines \PureIso{}, which satisfies exact $\Z$-shift invariance.
+\end{enumerate}
+
+\subsection{Formal Shift Symmetry Beyond Ordinary RoPE}
+
+Ordinary RoPE is already invariant to \emph{global} sequence shifts $t \mapsto t+s$ because $(R_\theta(m)q)^\top (R_\theta(n)k) = q^\top R_\theta(n-m) k$. However, ordinary RoPE is \emph{not} invariant to shifting numerical coordinates independently of linguistic coordinates, nor to dilating operand digit length (which shifts RoPE indices of \texttt{+}, \texttt{=}, and subsequent operands). Let $R_\theta(u) = \bigoplus_{c=0}^{d_h/2-1} r(\omega_c u) \in SO(d_h)$ denote the block-diagonal rotary matrix with planar blocks $r(\phi) = \bigl(\begin{smallmatrix}\cos\phi & -\sin\phi \\ \sin\phi & \cos\phi\end{smallmatrix}\bigr)$ and inverse-frequency spectrum $\omega_c = \theta^{-2c/d_h}$. \Cref{prop:shift} formalizes the exact additional symmetry of \PureIso{} while separating four distinct claims.
+
+\begin{proposition}[Independent Per-Document Digit-Clock Shift Invariance of \PureIso{}]
+\label{prop:shift}
+Consider \PureIso{} (\DfourH{} without the $\Z_{24}$ Fourier ring) with analytical rotary matrices $R_\theta(\cdot)$ and causal document-isolated attention masking. For any token sequence $x=(x_1,\dots,x_T)$ with fixed token IDs, document assignments $\mathrm{doc}(t)$, text clock $p_{\mathrm{text}}$, and document positions $n_t \ge 1$, let $\{s_d\} \subset \Z$ be any family of integer shifts applied uniformly within each document, defining $p_d'(t) = p_d(t) + s_{\mathrm{doc}(t)}$ (in implementation, for any shifts keeping $0 \le p_d'(t) < M$, where $M=1024$ is the precomputed table bound). Then over exact real arithmetic $\R$, every attention logit, hidden state, and output logit vector of \PureIso{} is identically invariant to $\{s_d\}$:
+\[
+  f_{\PureIso}\!\left(x;\, p_{\mathrm{text}},\, p_d'\right) \;=\; f_{\PureIso}\!\left(x;\, p_{\mathrm{text}},\, p_d\right) \qquad \forall\, \{s_d\} \subset \Z.
+\]
+By contrast, \emph{per-operand} shifts within a document are intentionally non-invariant because Heads~1--4 align operands via $p_d(a_j)-p_d(b_j)=0$. Moreover, if an operand's digit length changes from $L$ to $L'$ without altering non-digit tokens, let $\pi$ be the order-preserving bijection mapping non-digit indices of the original sequence to the dilated sequence; then every non-digit rotary offset in Layers~1--2 satisfies $p'_{\mathrm{text}}(\pi(j)) - p'_{\mathrm{text}}(\pi(i)) = p_{\mathrm{text}}(j) - p_{\mathrm{text}}(i)$.
+\end{proposition}
+
+\begin{proof}[Proof sketch (complete proof in \Cref{app:proof})]
+Without the Fourier ring, token embeddings depend solely on $x_t$. Layers~1--2 (Digit-Masked Text RoPE), scalar Log-SSMax factors $\alpha_{i,h}=1+\mathrm{clamp}(s_h,0,2)\log n_i$ (which commute with linear rotary maps), and Layers~3--8 Heads~5--8 (Global NoPE) are independent of $p_d$. In Layers~3--8 Heads~1--4, cross-modal ($m_i \neq m_j$) and cross-document ($\mathrm{doc}(i)\neq\mathrm{doc}(j)$) pairs are masked to $-\infty$, while self-attention diagonals $(i,i)$ remain unmasked so every softmax row is non-empty. For every unmasked same-document digit pair $(i,j)$ ($m_i=m_j=1$, $\mathrm{doc}(i)=\mathrm{doc}(j)=d$), $R_{\theta_d}(p_d(i)+s_d)^\top R_{\theta_d}(p_d(j)+s_d) = R_{\theta_d}(p_d(j)-p_d(i))$, canceling $s_d$ identically. Induction across layers establishes logit invariance.
+\end{proof}
+
+\begin{remark}[Distinguishing Four Claims and FP64 Precision Forensics]
+\label{rem:four_claims}
+Four distinct properties must be kept strictly separate:
+\textbf{(1) Exact algebraic invariance:} \Cref{prop:shift} holds exactly over $\R$ for \PureIso{} under independent per-document digit shifts.
+\textbf{(2) Numerical FP64 vs.\ BF16 verification:} An initial diagnostic reported literal $0.000$ in FP64 only because the shared \texttt{RMSNorm} implementation casts activations to FP32 (\texttt{x.float()}), silently quantizing the genuine FP64 rotary cancellation residual below FP32 machine epsilon. Under \emph{true unbroken FP64} \texttt{RMSNorm}, comparing $k=0$ against $k=137$ on 30M \PureIso{} yields a maximum absolute logit difference of $\mathbf{1.42\times 10^{-14}}$ (relative $\mathbf{8.15\times 10^{-16}}$, IEEE-754 binary64 machine precision), whereas BF16 rotary rounding introduces a minor $0.40\text{--}0.67\pp$ shift spread across $k\in\{0,17,53,137\}$. Removing modality isolation breaks cancellation ($4.56$ max logit delta and $70.8\pp$ spread in a 10M $n=1$ diagnostic; $50.4\pp$ spread in a 30M $n=2$ diagnostic).
+\textbf{(3) Pure isolated vs.\ hybrid \DfourH{}:} Adding the $\Z_{24}$ Fourier ring in hybrid \DfourH{} intentionally relaxes $\Z$-invariance to $\Z_{24}$ periodicity: unbroken FP64 yields $\mathbf{1.60\times 10^{-14}}$ max abs delta at $k=0$ vs.\ $k=24$ (exact period) versus $1.10$ at $k=137\equiv 17 \pmod{24}$ ($0.76$ on Arm~D; $2.76\text{--}3.40\pp$ empirical shift spread), trading arbitrary shift symmetry for substantially higher OOD accuracy (\Cref{tab:factorial}).
+\textbf{(4) Shift invariance vs.\ length extrapolation:} \Cref{prop:shift} guarantees shift invariance at fixed length, \emph{not} arbitrary length generalization. Under operand length dilation $L \to L'$, non-digit rotary offsets stay fixed via $\pi$, yet raw document indices $n_i$ in Log-SSMax and unmasked attention denominators still vary; extrapolation also depends on carry-diverse training and reliable stopping (\Cref{sec:pareto}).
+\end{remark}
+
+%======================================================================
+\section{Mixed Language--Arithmetic Training and Generalization}
+\label{sec:pareto}
+%======================================================================
+
+\subsection{Experimental Protocol and Curriculum Definitions}
+
+Every 30M model trains from scratch for $600\text{M}$ tokens ($11{,}718$ steps, batch size $100$ sequences $\times$ context $512 = 51{,}200$ tokens/step, AdamW, 5\% linear warmup and cosine decay $6\times 10^{-4}\to 6\times 10^{-5}$, BF16) on an 85\%/15\% mixture of FineWeb-Edu \citep{penedo2024fineweb} and synthetic 4--7d LSD arithmetic (mixing addition, subtraction, and word arithmetic during training, with all OOD and mechanistic benchmarks evaluating addition). To prevent curriculum conflation across experimental stages, three distinct math training splits are labeled explicitly throughout:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+  \item \textbf{\texttt{orig}} (Table~\ref{tab:factorial}, top block and Arms~A--B): canonical single-format prompts (\texttt{Add: a + b = s}) with standard carry-cliff sampling. A direct audit of $4{,}800{,}000$ \texttt{orig} training equations confirmed $0$ exact overlaps with the single-format evaluation panels.
+  \item \textbf{\texttt{MFFC-6}} (Table~\ref{tab:factorial}, Arms~C--E): 6 addition and 4 subtraction templates with $20\%$ structured full-carry problems.
+  \item \textbf{\texttt{Proc-FC}} (Table~\ref{tab:matched}, 10-seed replication and 3-seed$^\star$ matched cohorts): $3{,}888$ procedural phrasing combinations (plus optional year prefixes) with $12\%$ equal-length full-carry and $10\%$ asymmetric full-carry sums. By deterministic BLAKE2b hash-bucket partitioning (\texttt{canonical\_bucket} in $[0,90)$ for training vs.\ $[95,100)$ for 4--7d ID test, verified including all four \texttt{5555+5555} generator fallbacks landing in buckets $\{1,18,52,69\}\subset [0,90)$), \texttt{Proc-FC} training is algebraically disjoint from all 4--7d ID test benchmarks (and disjoint by digit length from all 8d--100d panels). The 6d DAS/cascade pairs were sampled uniformly without bucket filtering (expected exact overlap $2.3\times 10^{-4}$ equations per 120 pairs out of $4.05\times 10^{11}$ unordered 6d sums).
+\end{itemize}
+Language modeling is evaluated on held-out FineWeb-Edu validation shards (FW, $2.5\text{M}$ tokens) and WikiText-2 test \citep[WT2;][]{merity2017pointer}. Unconditional arithmetic exact match uses greedy AR decoding on 4--7d ID carry-cliff sums ($3{,}000$ items), unseen 8d--11d sums ($500$ each), 12d--16d sums ($200$ each), and 24d--100d stress tests. Complete hyperparameters and the $\$209.81$ cumulative cloud compute ledger ($\$195.12$ across 11 initial stages plus $\$14.69$ for the Stage~12 $2\times 2$ Log-SSMax factorial) appear in \Cref{app:hyperparams}.
+
+\subsection{Diagnostic Ablations and Factorial Synergy}
+
+\emph{Takeaway: Isolating digit-to-digit relative RoPE removes the $+8.1\%$ NoPE English penalty and cuts digit-offset sensitivity $5.5\text{--}6.6\times$, while interacting synergistically with full-carry multi-format training on 9d--16d extrapolation.}
+
+Three controlled 30M ablation stages (\Cref{fig:hero}a, \Cref{tab:factorial}) guided the design of \DfourH{}:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{RoPE shortcut dominance (\texttt{orig}):} Equipping \FullRoPE{} with LSD ordering and learned Abacus-16 embeddings \citep{mcleish2024transformers} reaches $99.97\%$ ID accuracy and $100.0\%$ linear carry-probe accuracy at 8d, yet collapses to $0.1\%$ 8d and $0.0\%$ 9d OOD exact match. Replacing RoPE with Pure NoPE + Log-SSMax + Abacus-16 reaches $98.3\%$ 8d and $70.3\%$ 9d, but degrades FW PPL from $23.25$ to $25.14$ ($+8.14\%$) and WT2 PPL from $33.13$ to $35.53$ ($+7.23\%$). Note that the two \texttt{orig} \FullRoPE{} rows ran without EOS document masking (\texttt{use\_doc\_mask=False}), whereas all subsequent arms enabled document-isolated masking (\texttt{use\_doc\_mask=True}).
+  \item \textbf{Digit-masked text RoPE restores English fluency (\texttt{orig}):} Masking RoPE on digits in Layers~1--2 while keeping NoPE + Log-SSMax in Layers~3--8 recovers English PPL ($22.85$ FW, $32.25$ WT2) with $98.3\%$ 8d and $54.2\%$ 9d under Abacus-16. Replacing lookup Abacus-16 with the $\Z_{24}$ Fourier ring raises 9d to $63.3\%$ (Arm~A, $23.04$ FW PPL; $63.6\%$ in a 3-seed pilot, $58.3\%$ in an earlier 5-seed check), but leaves large $18.8\pp$ sensitivity to starting offsets $k$.
+  \item \textbf{Factorial synergy of isolated Digit-RoPE and \texttt{MFFC-6} (\Cref{tab:factorial}, Arms~A--E):} Crossing Modality-Isolated Digit-RoPE ($\pm$IsoRoPE) against \texttt{orig} vs.\ \texttt{MFFC-6} (with Digit-Masked Text RoPE in L1--L2 and Log-SSMax in L1--L8 present across all five arms) exposes a strong positive interaction $[(D-C)-(B-A)]$ of $+25.4\pp$ on 8d and $+25.1\pp$ on 9d. Adding IsoRoPE on \texttt{orig} cuts shift spread $6.6\times$ ($18.8\pp \to 2.9\pp$) while reducing 8d ($96.6\%\to 69.9\%$); combining IsoRoPE with \texttt{MFFC-6} (\DfourH{}, Arm~D) recovers 8d ($84.6\%$) and achieves the strongest 9d--16d accuracy across all five arms ($71.7\%$ 9d, $55.6\%$ 10d, $10.7\%$ 12d, $8.5\%$ 16d) at $3.4\pp$ shift spread and $23.15$ FW PPL. Removing the $\Z_{24}$ Fourier ring (\PureIso{}, Arm~E) attains exact shift invariance ($1.42\times 10^{-14}$ true FP64; $0.7\pp$ BF16 spread) at substantially lower OOD accuracy ($56.2\%$ 8d, $29.9\%$ 9d), quantifying an explicit tension between exact $\Z$-symmetry and finite-scale extrapolation.
+\end{enumerate}
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Architectural ablation and $2\times 2$ factorial synergy (30M params, 600M tokens).} Top block and Arms~A--B use single-format \texttt{orig}; Arms~C--E use 6-template \texttt{MFFC-6}. All Arms~A--E include Digit-Masked Text RoPE (L1--L2) and Log-SSMax (L1--L8). Top two \FullRoPE{} rows used \texttt{use\_doc\_mask=False}; all other rows used \texttt{use\_doc\_mask=True}. Accuracy columns (8d--16d) are unconditional AR exact match (\%); Shift $\Delta$ is max spread ($\pp$) across offsets $k$; FP64 $|\Delta|$ is max logit delta ($k=0$ vs.\ $k=137$; Arm~E shows unbroken FP64 $1.4\times 10^{-14}$, see \Cref{rem:four_claims}).}
+\label{tab:factorial}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+Model / Arm (Split) & $n$ & 8d & 9d & 10d & 11d & 12d & 16d & Shift $\Delta$ & FP64 $|\Delta|$ & FW / WT2 PPL \\
+\midrule
+\FullRoPE{} + MSD (\texttt{orig}, no DM) & 2 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & -- & -- & 23.25 / 33.13 \\
+\FullRoPE{} + LSD + Abacus16 (\texttt{orig}, no DM) & 2 & 0.1 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & -- & -- & 23.10 / 32.97 \\
+Pure NoPE + SSMax + Abacus16 (\texttt{orig}) & 2 & 98.3 & 70.3 & 33.7 & 6.8 & -- & -- & -- & -- & 25.14 / 35.53 \\
+Digit-Mask + SSMax + Abacus16 (\texttt{orig}) & 2 & 98.3 & 54.2 & 14.7 & 11.4 & -- & -- & -- & -- & 22.85 / 32.25 \\
+\midrule
+Arm A: DM+SSMax+Fourier $\Z_{24}$ (\texttt{orig}) & 3 & 96.6 & 63.3 & 28.7 & 15.1 & 1.0 & 0.2 & 18.8\pp & 2.362 & 23.04 / 32.79 \\
+Arm B: DM+SSMax+Fourier+IsoRoPE (\texttt{orig}) & 3 & 69.9 & 52.7 & 38.5 & 27.8 & 8.8 & 4.2 & 2.9\pp & 0.608 & 23.09 / 33.35 \\
+Arm C: DM+SSMax+Fourier (\texttt{MFFC-6}) & 3 & 85.9 & 57.1 & 41.7 & 27.9 & 6.8 & 0.0 & 19.7\pp & 1.860 & 23.14 / 32.89 \\
+\textbf{Arm D: D4H (+IsoRoPE, \texttt{MFFC-6})} & \textbf{5} & \textbf{84.6} & \textbf{71.7} & \textbf{55.6} & \textbf{33.5} & \textbf{10.7} & \textbf{8.5} & \textbf{3.4\pp} & \textbf{0.765} & \textbf{23.15 / 33.22} \\
+Arm E: \PureIso{} (no Fourier, \texttt{MFFC-6}) & 3 & 56.2 & 29.9 & 16.0 & 8.1 & 4.0 & 0.5 & \textbf{0.7\pp} & \textbf{1.4e-14}$^\ddagger$ & 23.21 / 33.09 \\
+\bottomrule
+\multicolumn{11}{@{}p{0.97\textwidth}@{}}{\scriptsize $^\ddagger$True unbroken FP64 max abs delta ($8.15\times 10^{-16}$ rel); earlier \texttt{RMSNorm} FP32 downcast produced $0.000$. ``no DM'' denotes \texttt{use\_doc\_mask=False}. Pure NoPE and Digit-Mask were not evaluated on 12d/16d.}
+\end{tabular}
+\end{table}
+
+\subsection{Multi-Seed Reliability, $2\times 2$ Log-SSMax Factorial, and Stopping Diagnosis}
+
+\emph{Takeaway: Across 10 independent \texttt{Proc-FC} seeds, \DfourH{} reliably extrapolates to 8--10 digits; a complete $2\times 2$ Architecture $\times$ Log-SSMax factorial shows that Log-SSMax drives absolute English PPL gains while \DfourH{} drives extrapolation (interacting synergistically with Log-SSMax) at near-parity English fluency; beyond 11 digits, extra trailing digits cause half (12d) to three-quarters (16d) of digit-correct failures.}
+
+Two \texttt{Proc-FC} cohorts are evaluated with \texttt{use\_doc\_mask=True} (\Cref{tab:matched}): (i) an unbiased \textbf{10-seed \DfourH{} replication cohort} (\texttt{s4201}--\texttt{s4210}; \Cref{app:10seed}), and (ii) a complete \textbf{$2\times 2$ Architecture $\times$ Log-SSMax factorial} ($12$ runs across 3 paired seeds \texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$) crossing \{\FullRoPE{} + LSD, \DfourH{}\} against \{\texttt{use\_ssmax=False}, \texttt{use\_ssmax=True}\} on identical tokenized shards with bit-verified matched backbone weight initialization ($29.893\text{M}$ vs.\ $29.905\text{M}$ params; $+64$ params for Log-SSMax). Crucially, the three paired seeds were \emph{purposively selected} from the 10-seed cohort to span distinct emergent behaviors (\texttt{4201}: distributed $r=8$; \texttt{4208}: strongest 12d/16d AR; \texttt{4209}: pure 1D $r=1$ carry axis; excluding outlier failure \texttt{s4204}). Asterisks ($^\star$) distinguish the retrained matched checkpoints from the 10-seed cohort; because purposive $n=3$ selection inflates behavioral means relative to the unbiased 10-seed distribution, all paired $t$-tests below are strictly exploratory.
+
+\paragraph{10-seed reliability.}
+Across all 10 independent \DfourH{} seeds (\Cref{fig:stopping}a), 8/10 achieve $\ge 92.2\%$ on 8d and 7/10 achieve $\ge 80.0\%$ on 9d, averaging $88.6\% \pm 11.2\%$ (median $92.5\%$, 95\% CI $[80.6, 96.6]$) on 8d, $74.0\% \pm 18.0\%$ (median $80.4\%$, CI $[61.1, 86.9]$) on 9d, $57.2\%$ on 10d, $39.0\%$ on 11d, $16.7\%$ on 12d, and $4.1\%$ (median $0.5\%$) on 16d, with $23.19 \pm 0.06$ FW PPL and $33.22 \pm 0.28$ WT2 PPL (consistent with Chinchilla-regime 30M / 600M-token Llama-style baselines). One weak seed (\texttt{s4204}) scores $63.8\%$ 8d / $28.6\%$ 9d, while standout 10-seed \texttt{s4208} reaches $54.5\%$ AR on 12d and $24.5\%$ on 16d.
+
+\paragraph{Complete $2\times 2$ Architecture $\times$ Log-SSMax separation (\Cref{tab:matched}, \Cref{fig:hero}a).}
+Crossing positional architecture against Log-SSMax cleanly separates three distinct effects that were confounded in a two-arm comparison:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item \textbf{Log-SSMax drives absolute English perplexity reduction:} Adding Log-SSMax to \FullRoPE{} lowers FW PPL by $-0.59$ ($23.52 \to 22.93$; paired $t=-10.44, p=0.009$) and WT2 PPL by $-1.27$ ($33.97 \to 32.70$; $t=-5.85, p=0.028$), and lowers \DfourH{} FW PPL by $-0.21$ ($23.34 \to 23.12$; $t=-6.92, p=0.020$) and WT2 by $-0.68$ ($33.64 \to 32.95$). Once Log-SSMax is matched, \FullRoPE{} $+$Log-SSMax slightly outperforms \DfourH{} $+$Log-SSMax on held-out English ($22.93$ vs.\ $23.12$ FW, $+0.19$ PPL / $+0.84\%$, $t=59.64, p=0.0003$; WT2 $32.70$ vs.\ $32.95$, $+0.25$ PPL, $p=0.37$). Without Log-SSMax, \DfourH{} $-$Log-SSMax edges \FullRoPE{} $-$Log-SSMax ($23.34$ vs.\ $23.52$ FW, $-0.19$, $p=0.16$; $33.64$ vs.\ $33.97$ WT2, $-0.33$). Thus, the genuine language contribution of Dual-Clock is \emph{near-parity English fluency}---shrinking Pure NoPE's $+8.14\%$ ($+1.89$ PPL) English tax nearly $10\times$ to $+0.84\%$ against Log-SSMax-matched \FullRoPE{} (and beating standard Llama \FullRoPE{} without Log-SSMax by $-0.40$ FW / $-1.02$ WT2)---rather than claiming absolute perplexity superiority over \FullRoPE{} $+$Log-SSMax.
+  \item \textbf{Dual-Clock alone enables OOD extrapolation:} Adding Log-SSMax to \FullRoPE{} provides zero arithmetic extrapolation gain ($2.1\% \to 2.3\%$ 8d, $0.2\% \to 0.1\%$ 9d, $0.0\%$ on 10d--16d). Conversely, \DfourH{} \emph{without} Log-SSMax already reaches $75.2\%$ 8d, $52.6\%$ 9d, $34.1\%$ 10d, and $11.5\%$ 12d AR ($23.5\%$ \texttt{TF-Dig}; standout \texttt{s4209}$^\star$ reaches $93.4\%$ 8d, $83.0\%$ 9d, $61.4\%$ 10d, and $60.0\%$ 12d \texttt{TF-Dig} / $35.5\%$ 16d \texttt{TF-Dig}) with only $1.93\pp$ mean 8d offset spread across $k\in\{0,17,53,137\}$.
+  \item \textbf{Synergistic Architecture $\times$ Log-SSMax interaction on long-horizon arithmetic:} Log-SSMax amplifies extrapolation exclusively inside Dual-Clock (interaction $+15.9\pp$ on 8d, $+26.4\pp$ on 9d, $+21.4\pp$ on 10d, $+30.8\pp$ on 12d \texttt{TF-Dig}, $+28.4\pp$ on 16d \texttt{TF-Dig}), raising \DfourH{} from $75.2\% / 52.6\%$ to $91.3\% / 78.9\%$ on 8d/9d. Mechanistically, Log-SSMax mitigates attention-entropy dilution over longer sequences only after Dual-Clock symmetry establishes place-value alignment. Relative to \texttt{orig} Pure NoPE + SSMax + Abacus-16 (\Cref{tab:factorial}), 10-seed \DfourH{} trades $-9.7\pp$ on 8d ($88.6\%$ vs.\ $98.3\%$) for $+23.5\pp$ on 10d, $+32.2\pp$ on 11d, and a $-1.95$ PPL English advantage while cutting shift spread $5.5\times$ vs.\ Arm~A ($3.4\pp$ vs.\ $18.8\pp$).
+\end{enumerate}
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Complete $2\times 2$ Architecture $\times$ Log-SSMax factorial on identical \texttt{Proc-FC} shards (purposively selected paired seeds \texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$; $29.89\text{M}$--$29.91\text{M}$ params) and unbiased 10-seed \DfourH{} replication.} All \texttt{4--7d ID} and \texttt{AR} columns report unconditional greedy exact match (\%); \texttt{TF-Dig} reports teacher-forced required-digit accuracy (exempt from termination). Paired $n=3$ $p$-values are exploratory. Log-SSMax drives the English PPL reduction ($23.52\to 22.93$ on \FullRoPE{} with zero OOD benefit), while Dual-Clock drives extrapolation and interacts synergistically with Log-SSMax.}
+\label{tab:matched}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+Model Cohort (\texttt{Proc-FC}) & FW PPL & WT2 PPL & 4--7d ID & 8d AR & 9d AR & 10d AR & 12d AR/TF-Dig & 16d AR/TF-Dig \\
+\midrule
+\FullRoPE{} + LSD ($-$SS, 3s$^\star$) & $23.52 \pm .10$ & $33.97 \pm .14$ & 99.93 & 2.1 & 0.2 & 0.0 & 0.0/0.0 & 0.0/0.0 \\
+\FullRoPE{} + LSD ($+$SS, 3s$^\star$) & $\mathbf{22.93 \pm .03}$ & $\mathbf{32.70 \pm .28}$ & 99.99 & 2.3 & 0.1 & 0.0 & 0.0/0.0 & 0.0/0.0 \\
+\DfourH{} ($-$SS, 3s$^\star$) & $23.34 \pm .05$ & $33.64 \pm .57$ & 99.96 & 75.2 & 52.6 & 34.1 & 11.5/23.5 & 0.5/12.3 \\
+\textbf{\DfourH{} ($+$SS, 3s$^\star$)} & $23.12 \pm .03$ & $32.95 \pm .12$ & 99.93 & \textbf{91.3} & \textbf{78.9} & \textbf{55.5} & \textbf{18.2/54.3} & \textbf{5.0/40.7} \\
+\midrule
+\quad \textit{D4H vs.\ FR [$+$SS] (expl.\ $p$)} & $+0.19$ ($0.0003$) & $+0.25$ ($0.37$) & $-0.06$ & $+89.1$ & $+78.8$ & $+55.5$ & $+18.2$/$+54.3$ & $+5.0$/$+40.7$ \\
+\quad \textit{D4H vs.\ FR [$-$SS] (expl.\ $p$)} & $-0.19$ ($0.16$) & $-0.33$ ($0.48$) & $+0.02$ & $+73.1$ & $+52.4$ & $+34.1$ & $+11.5$/$+23.5$ & $+0.5$/$+12.3$ \\
+\midrule
+\DfourH{} ($+$SS, 10-seed mean) & $23.19 \pm .06$ & $33.22 \pm .28$ & 99.94 & 88.6 & 74.0 & 57.2 & 16.7/32.3 & 4.1/16.1 \\
+\DfourH{} ($+$SS, 10-seed med.) & $23.19$ & $33.14$ & 99.93 & 92.5 & 80.4 & 59.5 & 13.3/34.0 & 0.5/14.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Reconciling teacher-forced vs.\ AR gaps: the trailing-digit stopping bottleneck.}
+Teacher-forced accuracy over required answer digits alone (\texttt{TF-Dig}) markedly exceeds greedy \texttt{AR} exact match at 12d ($32.3\%$ vs.\ $16.7\%$, $+15.6\pp$) and 16d ($16.1\%$ vs.\ $4.1\%$, $+12.0\pp$; \Cref{fig:stopping}a). Adding the terminating newline/EOS check to teacher forcing (\texttt{TF-Stop}) collapses \texttt{TF-Stop} onto \texttt{AR} across all 10 seeds ($16.70\%$ vs.\ $16.65\%$ on 12d; identical on 9/10 seeds, $+0.5\pp$ single-item BF16 tie drift on \texttt{s4205})---and matches \texttt{AR} to $0.00\pp$ on all 6 new $2\times 2$ factorial runs across both 12d and 16d (including \DfourH{} $-$SSMax \texttt{s4209}$^\star$: $60.0\%$ 12d \texttt{TF-Dig} vs.\ $24.5\%$ \texttt{AR} $=$ \texttt{TF-Stop}; $35.5\%$ 16d \texttt{TF-Dig} vs.\ $0.0\%$ \texttt{AR} $=$ \texttt{TF-Stop}). Direct failure counts (\Cref{fig:stopping}b) show that \textbf{48.2\% ($311/645$) at 12d} ($48.4\% = 312/645$ including the one tie-drift item) and \textbf{74.5\% ($239/321$) at 16d} of digit-correct answers fail solely from extra trailing digits emitted after all required digits are right (e.g., \texttt{s4207} loses $83/200$ 12d sums to trailing digits, dropping from $61.5\%$ \texttt{TF-Dig} to $20.0\%$ \texttt{AR}). Importantly, \texttt{TF-Stop} $=$ \texttt{AR} diagnoses stopping failure on correct prefixes rather than recovery after erroneous prefixes, and fixing stopping alone would still leave mean 16d digit accuracy at $16.1\%$ (10-seed) to $40.7\%$ (3-seed$^\star$), separating arithmetic accuracy from termination as distinct bottlenecks.
+
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_10seed_stopping.pdf}
+  \caption{\textbf{10-seed \DfourH{} reliability and trailing-digit stopping diagnosis.} \textbf{(a)} Unconditional AR exact match across 10 independent 30M seeds (dots: individual seeds; dark solid: median; blue dashed: mean). Exact reconciliation (\texttt{AR} $=$ \texttt{TF-Stop}) shows that extra trailing digits destroy $48.2\%$ ($311/645$; $48.4\%$ total \texttt{TF-Dig}$-$\texttt{AR} gap) at 12d and $74.5\%$ ($239/321$) at 16d of digit-correct answers. \textbf{(b)} Per-seed 12d decomposition contrasting \texttt{s4207} ($61.5\%$ digits right, $41.5\pp$ lost to trailing digits) against \texttt{s4208} ($54.5\%$ AR, only $3/200$ trailing errors).}
+  \label{fig:stopping}
+\end{figure}
+
+%======================================================================
+\section{Mechanistic Analysis: Transferable Causal Carry Subspaces}
+\label{sec:mech}
+%======================================================================
+
+This section tests the paper's central hypothesis: whether Dual-Clock positional decoupling induces a more selectively controllable, transferable internal carry representation than matched \FullRoPE{}---even inside the 6d training distribution where behavioral accuracy is tied at $99.93\%$. Throughout, care is taken to distinguish intervention-aligned causal representations under a specific protocol from complete circuit identification \citep{makelov2024subspace,zhang2024best}.
+
+\subsection{Anti-Copy Cross-Operand DAS, Propagated Carries, and Natural Alignment}
+\label{sec:das}
+
+\emph{Takeaway: Frozen 6d-trained rank-8 Layer~4 DAS subspaces achieve $81.6\%$ 10-seed zero-shot carry flip ($0.1\%$ copy, $0.2\%$ random), generalize zero-shot to propagated carries ($a_{j-1}+b_{j-1}=9$) at $79.1\%$, and align closely ($\cos=0.84$) with the natural difference-in-means carry direction.}
+
+Linear probes recover carry bits at $99.8\%\text{--}100.0\%$ even in \FullRoPE{} models that fail OOD, confirming that decodability does not establish causal use. Conversely, full-residual patching can alter outputs simply by overwriting the recipient's answer digit with the donor's. Abstract carry control is isolated via a strict \textbf{anti-copy cross-operand interchange protocol}:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item For base problem $(A, B)$ with incoming carry $c_{\mathrm{base}}\in\{0,1\}$ at 0-indexed LSD column $j$ ($j=0$: units; $j=6$: 7th column, boundary of 7d training; $j\ge 7$: strictly beyond 7d operand length) and clean digit $d_{\mathrm{clean}}=(a_j+b_j+c_{\mathrm{base}})\bmod 10$, define counterfactual target $d_{\mathrm{target}}=(a_j+b_j+(1-c_{\mathrm{base}}))\bmod 10$.
+  \item Pair $(A, B)$ with an independent donor $(A', B')$ having opposite carry $c_{\mathrm{donor}}=1-c_{\mathrm{base}}$, distinct column-$j$ operands ($a'_j\neq a_j, b'_j\neq b_j$), \emph{and} the anti-copy constraint $d_{\mathrm{donor}}\notin\{d_{\mathrm{clean}}, d_{\mathrm{target}}\}$.
+  \item Fit an orthonormal basis $Q \in \R^{512\times r}$ ($Q^\top Q = I_r$, $r\in\{1,2,4,8\}$) via DAS \citep{geiger2024finding} at Layer~$\ell$ (primarily $\ell=4$, post-block residual at token index $\mathrm{pos}=L-1$, i.e., emitted digit $d_{j-1}$ predicting $d_j$) using \emph{exclusively} $160$ 6d ID pairs at interior columns $j\in\{2,3,4\}$ (65 Adam steps, $\text{lr}=0.08$, exact QR retraction):
+  \begin{equation}
+    h_{\mathrm{int}} \;=\; h_{\mathrm{base}} + Q Q^\top (h_{\mathrm{donor}} - h_{\mathrm{base}}).
+    \label{eq:das}
+  \end{equation}
+  $Q$ is then \textbf{frozen} and evaluated \textbf{zero-shot} on $120$ held-out pairs per length (6d, 8d--16d), measuring \emph{carry flip} ($\hat{d}=d_{\mathrm{target}}$), \emph{donor copy} ($\hat{d}=d_{\mathrm{donor}}$), and \emph{clean unchanged} ($\hat{d}=d_{\mathrm{clean}}$) against a matched-rank random orthogonal control $Q_{\mathrm{rand}}$.
+\end{enumerate}
+
+\paragraph{Prefix and validity transparency.}
+In all single-column and multi-column interventions, the clean answer prefix $d_0\dots d_{j-1}$ prior to column $j$ is teacher-forced to isolate step-$j$ carry computation from upstream errors (cascades then decode $d_j\dots d_{j+m}$ freely). Valid trials restrict to pairs where the unpatched model predicts both base and donor cleanly at column $j$ (and for cascades, the full unpatched recipient window plus both opposite- and same-carry donors). Exact $n_{\mathrm{valid}}/n_{\mathrm{total}}$ denominators are reported throughout, keeping conditional local intervention rates cleanly separate from unconditional end-to-end AR accuracy.
+
+\paragraph{10-seed zero-shot transfer vs.\ full-residual copying.}
+Across all 10 independent \DfourH{} seeds evaluated zero-shot on 9d OOD pairs (\Cref{app:10seed}), full Layer~4 residual replacement ($r=512$) averages \textbf{76.1\% donor answer copy} ($98.7\%$ median; $100\%$ on 5/10 post-readout seeds, versus $0.0\%$ copy on pre-readout \texttt{s4209}) and only $8.9\%$ carry flip. In contrast, the frozen 6d-trained fixed-rank $r=8$ DAS subspace ($1.56\%$ of residual dimensions, with zero post-hoc OOD rank selection) achieves \textbf{81.6\% $\pm$ 11.0\% carry flip} across all 10 seeds (median $84.8\%$, 95\% CI $[73.7, 89.5]$, range $65.2\%\text{--}100.0\%$) with \textbf{0.1\% ($0.08\%$) donor copy} ($0.0\%$ on 9/10 seeds) and \textbf{0.2\% ($0.17\%$) random control}.
+
+\paragraph{Breaking the generate/kill sampling confound: propagated carries ($a_{j-1}+b_{j-1}=9$).}
+Because the primary DAS pair generator enforces $c_j=0$ via carry-kill ($a_{j-1},b_{j-1}\le 4$) and $c_j=1$ via carry-generate ($a_{j-1}\ge 5, a_{j-1}+b_{j-1}\ge 10$), a skeptical reviewer might ask whether $Q_{\mathrm{das}}$ merely tracks a local column-$(j-1)$ feature ($\1[a_{j-1}\ge 5]$) rather than an abstract carry state. To test this directly on the three synced \DfourH{} checkpoints (\texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$), the \emph{already-frozen} 6d $Q_{\mathrm{das}}$ (trained solely on generate/kill pairs) was evaluated zero-shot on $120$-pair anti-copy sets where column $j-1$ is strictly a \textbf{propagate column} ($a_{j-1}+b_{j-1}=9$, uniformly over $(0,9)\dots(9,0)$ so column $j-1$ carries zero information about $c_j$, which originates from column $j-2$), plus 2-step propagated chains ($a_{j-1}+b_{j-1}=9$ and $a_{j-2}+b_{j-2}=9$, carry originating from $j-3$; \Cref{app:controls}):
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+  \item \textbf{9d 1-step propagated ($a_{j-1}+b_{j-1}=9$):} \textbf{79.1\% mean} frozen-$r=8$ carry flip ($71.7\%, 67.2\%, 98.3\%$; \texttt{s4209}$^\star$ $r=1$: \textbf{97.5\%}), with \textbf{96.0\%} same-carry unchanged ($92.4\%, 95.7\%, 100.0\%$) and \textbf{0.0\%} random control across all 3 seeds ($n=119\text{--}120$).
+  \item \textbf{9d 2-step propagated (carry from $j-3$):} \textbf{74.2\% mean} ($70.0\%, 52.5\%,$ \textbf{100.0\%} on \texttt{s4209}$^\star$; $r=1$: $99.2\%$), $97.8\%$ same-carry unchanged, $0.0\%$ random control.
+  \item \textbf{12d 1-step and 2-step propagated:} \textbf{73.6\%} ($66.1\%, 59.1\%, 95.7\%$) and \textbf{75.4\%} ($65.7\%, 65.5\%, 95.0\%$) mean flip, $94.9\%\text{--}95.2\%$ same-carry unchanged, $0.0\%\text{--}0.3\%$ random control.
+\end{itemize}
+Frozen 6d subspaces therefore causally transfer across multi-step propagated carries unseen during DAS training, directly refuting a local column-$(j-1)$ sum shortcut.
+
+\paragraph{Natural-manifold alignment (anti-illusion diagnostic).}
+To guard against the subspace interpretability illusion \citep{makelov2024subspace}---where optimized rotations exploit dormant pathways orthogonal to natural activations---the frozen 6d subspaces were compared against the natural Layer~4 difference-in-means carry vector $v_{\mathrm{diff}} \propto \mu_{c=1} - \mu_{c=0}$ estimated on $200$ 9d calibration pairs (\texttt{seed=909}) and evaluated via causal 1D patching on an independently sampled, disjoint $120$-pair 9d split (\texttt{seed=1009}; \Cref{app:controls}). Across all three matched seeds, the minimum principal-angle cosine $\|Q_{\mathrm{das},r=8}^\top v_{\mathrm{diff}}\|_2$ is \textbf{0.838, 0.836, 0.836} ($6.7\times$ the root-mean-square [RMS] random-projection reference $\sqrt{8/512}=0.125$), capturing $15.3\%\text{--}25.6\%$ of Layer~4 arithmetic activation variance. On staged-readout \texttt{s4209}$^\star$, $\|Q_{\mathrm{das},r=1}^\top v_{\mathrm{diff}}\|_2 = 0.813$ ($18.4\times$ the 1D RMS random-projection reference $\sqrt{1/512}\approx 0.0442$, Cohen's $d=13.96$), and patching along the \emph{zero-optimization} natural 1D direction $v_{\mathrm{diff}}$ alone achieves \textbf{91.6\%} exact anti-copy carry flip on the disjoint 9d split ($0.0\%$ copy; $38.7\%$ on \texttt{s4201}$^\star$; $22.9\%$ on \texttt{s4208}$^\star$, compared to $2.5\%\text{--}13.5\%$ for a 1D Ridge probe $w_{\mathrm{ridge}}$). By contrast, on early-readout \texttt{s4208}$^\star$, rank-1 $Q_{\mathrm{das},r=1}$ has $\cos = 0.082$ with $v_{\mathrm{diff}}$ (Cohen's $d=0.13$), explaining its rank-1 instability under ablation (\Cref{sec:ablation}).
+
+\subsection{Matched $2\times 2$ Contrast: Dual-Clock Drives Controllability}
+\label{sec:contrast}
+
+\emph{Takeaway: Across all four arms of the $2\times 2$ Architecture $\times$ Log-SSMax factorial (tied at $99.93\%$--$99.99\%$ ID accuracy), the Dual-Clock positional architecture---independently of Log-SSMax---drives both best-layer ID carry controllability ($83.3\%$--$84.2\%$ vs.\ $39.4\%$--$40.8\%$) and same-carry non-interference ($94.4\%$--$96.9\%$ vs.\ $41.1\%$--$48.9\%$ on 6d L4).}
+
+Comparing all 12 runs of the $2\times 2$ factorial (\texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$; \Cref{fig:contrast}, \Cref{tab:transfer}) isolates internal causal organization independently of both OOD eligibility and Log-SSMax attention scaling:
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_arch_contrast_transfer.pdf}
+  \caption{\textbf{Complete $2\times 2$ Architecture $\times$ Log-SSMax mechanistic contrast (3 paired seeds$^\star$, 12 models).} \textbf{(a)} Conditional zero-shot transfer of frozen 6d-trained Layer~4 ($r=8$) DAS subspaces across 6d--16d. Both \DfourH{} arms sustain high transfer even at $j\ge 6$ ($78.8\%\text{--}87.2\%$ $+$SSMax; $75.6\%\text{--}80.6\%$ $-$SSMax; plus $77.6\%\text{--}79.4\%$ at $j\ge 7,8$, green stars, and $73.6\%\text{--}79.1\%$ on propagated carries, purple diamonds). Both \FullRoPE{} arms ($\pm$SSMax) are undefined at $j\ge 6$ (\texttt{N/A}, $n_{\mathrm{val}}=2/900$ each); the noisy 16d All-$j$ points reflect tiny $j\le 5$ counts ($n=[4,32,3]$ for $-$SSMax; 2-available-seed mean $19.4\%$ over $n=[19,8]$ for $+$SSMax, with \texttt{s4201}$^\star$ \texttt{N/A}). \textbf{(b)} At tied $99.93\%\text{--}99.99\%$ ID accuracy, Log-SSMax has negligible effect on best-layer 6d DAS ($39.4\%\to 40.8\%$ \FullRoPE{}; $84.2\%\to 83.3\%$ \DfourH{}) or 9d same-carry non-interference ($55.4\%\to 54.1\%$ vs.\ $97.1\%\to 99.3\%$): the Dual-Clock positional architecture accounts for the controllability gap independently of Log-SSMax.}
+  \label{fig:contrast}
+\end{figure}
+
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{In-distribution controllability gap across L1--L8 is largely insensitive to Log-SSMax in the tested checkpoints:} Fitting independent $r=8$ DAS subspaces at \emph{every} post-block layer L1--L8 on a held-out 120-pair 6d validation split (\Cref{app:layers}) rules out both layer mismatch and Log-SSMax confounding under the tested rank-8 budget. \DfourH{} averages \textbf{84.2\%} \emph{without} Log-SSMax ($80.0\%, 82.5\%$ at L4; $90.0\%$ at L3 on \texttt{s4209}$^\star$) and \textbf{83.3\%} \emph{with} Log-SSMax ($75.8\%, 75.8\%, 98.3\%$ at L4; Log-SSMax effect $-0.8\pp$, $p=0.87$). By contrast, \FullRoPE{}'s best layer across L1--L8 averages only \textbf{39.4\%} without Log-SSMax ($39.2\%, 43.3\%, 35.8\%$) and \textbf{40.8\%} with Log-SSMax ($33.3\%, 50.8\%, 38.3\%$; Log-SSMax effect $+1.4\pp$, $p=0.76$). The Dual-Clock main effect is \textbf{$+44.7\pp$} without Log-SSMax ($p=0.011$) and \textbf{$+42.5\pp$} with Log-SSMax ($p=0.052$). On the independent 6d Layer~4 transfer split (\Cref{tab:transfer}), \DfourH{} reaches $83.3\%$ ($-$SSMax) and $87.8\%$ ($+$SSMax) vs.\ $46.9\%$ and $45.0\%$ for \FullRoPE{} ($p=0.002 / 0.041$). (Whether substantially higher rank $r\ge 16$ or pre-MLP sites would improve \FullRoPE{}, and which individual subcomponent of \DfourH{} contributes most, remain open.)
+  \item \textbf{Same-carry non-interference tracks the Dual-Clock architecture independently of Log-SSMax:} Transplanting from a cross-operand donor with the \emph{same} carry ($c_{\mathrm{donor}}=c_{\mathrm{base}}$) leaves \textbf{94.4\%} ($-$SSMax) and \textbf{96.9\%} ($+$SSMax) of 6d single-column outputs and \textbf{97.1\%} / \textbf{99.3\%} of 9d $m=2$ cascades untouched in \DfourH{} (\texttt{s4209}$^\star$ $+$SSMax: $100.0\%$; $0.7\%$ total corruption, $0.35\%$ spurious carry flip on 9d $m=2$). By contrast, \FullRoPE{} leaves only \textbf{41.1\%} ($-$SSMax) and \textbf{48.9\%} ($+$SSMax) unchanged on 6d single-column interventions ($+53.3\pp, p=0.010$; $+48.1\pp, p=0.009$), and \textbf{55.4\%} / \textbf{54.1\%} unchanged on 9d $m=2$ cascades ($+41.7\pp, p=0.017$; $+45.2\pp, p=0.021$).
+  \item \textbf{Cross-length transfer to $j\ge 6$ persists without Log-SSMax, and extends to strictly unseen columns ($j\ge 7, 8$):} Even without Log-SSMax, \DfourH{} maintains $858/900$ valid trials at $j\ge 6$ across 8d--16d with frozen-6d L4 $r=8$ carry flips of \textbf{80.6\%} (9d), \textbf{75.6\%} (12d), and \textbf{78.2\%} (16d) at $0.0\%$ donor copy and $0.0\%$ random control---notably, even on \DfourH{} $-$SSMax \texttt{s4208}$^\star$ whose unconditional 9d AR fell to $21.0\%$, frozen 6d transfer at 9d $j\ge 6$ stayed $86.7\%$ ($n=60/60$) with $98.8\%$ 9d $m=2$ same-carry unchanged. Because 0-indexed $j=6$ is the 7th column, an independent 120-pair local audit on synced \DfourH{} $+$SSMax checkpoints targeted strictly unseen columns $j\ge 7$ (8th column on 9d) and $j\ge 8$ (9th--15th columns on 12d/16d; \Cref{tab:transfer}, bottom), sustaining \textbf{79.4\%} (9d $j\ge 7$), \textbf{77.6\%} (12d $j\ge 8$), and \textbf{78.8\%} (16d $j\ge 8$) at $0.0\%\text{--}0.3\%$ copy (max $1.02\%$, $1/98$ on \texttt{s4201}$^\star$ 12d; \texttt{s4209}$^\star$ $r=1$: $99.2\%, 100.0\%, 94.2\%$ at $0.0\%$ copy). Both \FullRoPE{} arms ($\pm$SSMax) yield only $2/900$ total valid trials at $j\ge 6$ across 8d--16d (marked \texttt{--} rather than $0.0\%$).
+\end{enumerate}
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Conditional frozen 6d-trained Layer~4 DAS transfer ($r=8$) across lengths and $2\times 2$ Log-SSMax arms with exact denominators ($n_{\mathrm{valid}}/120$).} All flip and unchanged rates are in \% (3 paired seeds$^\star$: \texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$). \texttt{--} indicates undefined ($n_{\mathrm{val}}\le 1/60$ per seed at $j\ge 6$; $2/900$ total for both \FullRoPE{} $\pm$SSMax arms). Middle block compares the two newly completed factorial arms (\DfourH{} $-$SSMax vs.\ \FullRoPE{} $+$SSMax; $0.0\%$ random control on all cells). Bottom block reports local 120-pair audits on synced \DfourH{} $+$SSMax ($j\ge 7,8$ and 1-step propagated carries).}
+\label{tab:transfer}
+\footnotesize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Length / Column Slice & \multicolumn{3}{c}{\DfourH{} $+$SSMax (3s$^\star$)} & \multicolumn{3}{c}{\FullRoPE{} $-$SSMax (3s$^\star$)} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+ & Flip (\%) & Same Unch. & $n_{\mathrm{valid}}$ (/120) & Flip (\%) & Same Unch. & $n_{\mathrm{valid}}$ (/120) \\
+\midrule
+6d ID (all $j \in \{2,3,4\}$) & \textbf{87.8} & \textbf{96.9} & 120, 120, 120 & 46.9 & 41.1 & 120, 120, 120 \\
+8d OOD (all $j$ / $j\ge 6$) & \textbf{79.2 / 79.4} & \textbf{97.8} & 120, 120, 120 & 25.0 / -- & 46.7 & 60, 60, 60 \\
+9d OOD (all $j$ / $j\ge 6$) & \textbf{86.0 / 85.6} & \textbf{96.9} & 120, 118, 120 & 29.9 / -- & 43.2 & 55, 59, 59 \\
+10d OOD (all $j$ / $j\ge 6$) & \textbf{84.6 / 85.0} & \textbf{97.4} & 120, 118, 120 & 30.0 / -- & 37.7 & 47, 54, 52 \\
+12d OOD (all $j$ / $j\ge 6$) & \textbf{83.1 / 87.2} & \textbf{94.9} & 111, 104, 120 & 14.4 / -- & 27.6 & 18, 45, 2 \\
+16d OOD (all $j$ / $j\ge 6$) & \textbf{81.3 / 78.8} & \textbf{93.9} & 113, 92, 113 & 33.7$^\dagger$ / -- & 23.3 & 4, 32, 3 \\
+\midrule
+\textit{Matched $2\times 2$ control arms:} & \multicolumn{3}{c}{\textbf{\DfourH{} $-$SSMax (3s$^\star$)}} & \multicolumn{3}{c}{\textbf{\FullRoPE{} $+$SSMax (3s$^\star$)}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+6d ID (all $j \in \{2,3,4\}$) & \textbf{83.3} & \textbf{94.4} & 120, 120, 120 & 45.0 & 48.9 & 120, 120, 120 \\
+9d OOD (all $j$ / $j\ge 6$) & \textbf{76.1 / 80.6} & \textbf{96.0} & 115, 111, 119 & 30.4 / -- & 45.6 & 46, 60, 57 \\
+12d OOD (all $j$ / $j\ge 6$) & \textbf{69.7 / 75.6} & \textbf{95.4} & 84, 67, 114 & 10.6 / -- & 35.3 & 4, 44, 4 \\
+16d OOD (all $j$ / $j\ge 6$) & \textbf{74.9 / 78.2} & \textbf{90.4} & 64, 51, 107 & 19.4$^\ddagger$ / -- & 59.3$^\S$ & \texttt{N/A}, 19, 8 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Local 120-pair audits (\DfourH{} $+$SSMax, frozen 6d $Q$): strictly beyond 7d ($j\ge 7,8$) \& propagated carries:}} \\
+9d ($j\ge 7$, 8th col) & \multicolumn{2}{l}{\textbf{79.4} ($r=8$); \texttt{s4209}$^\star$ $r=1$: \textbf{99.2}} & 120, 119, 120 & \multicolumn{3}{c}{-- ($n_{\mathrm{val}}\le 1/60$ at $j\ge 6$)} \\
+12d ($j\ge 8$, 9th--11th) & \multicolumn{2}{l}{\textbf{77.6} ($r=8$); \texttt{s4209}$^\star$ $r=1$: \textbf{100.0}} & 98, 114, 120 & \multicolumn{3}{c}{-- ($n_{\mathrm{val}}\le 1/60$ at $j\ge 6$)} \\
+16d ($j\ge 8$, 9th--15th) & \multicolumn{2}{l}{\textbf{78.8} ($r=8$); \texttt{s4209}$^\star$ $r=1$: \textbf{94.2}} & 119, 98, 120 & \multicolumn{3}{c}{-- ($n_{\mathrm{val}}\le 1/60$ at $j\ge 6$)} \\
+9d prop-1 ($a_{j-1}+b_{j-1}=9$) & \textbf{79.1} ($r=8$) & \textbf{96.0} & 120, 119, 120 & \multicolumn{3}{c}{-- (local audit on synced \DfourH{})} \\
+12d prop-1 ($a_{j-1}+b_{j-1}=9$) & \textbf{73.6} ($r=8$) & \textbf{95.2} & 109, 105, 117 & \multicolumn{3}{c}{-- (local audit on synced \DfourH{})} \\
+\bottomrule
+\multicolumn{7}{@{}p{0.97\textwidth}@{}}{\scriptsize $^\dagger$Unweighted mean over tiny $j\le 5$ counts ($n=[4,32,3]$). $^\ddagger$\texttt{s4201}$^\star$ has $n_{\mathrm{opp}}=0$ (\texttt{N/A}, never assigned $0\%$); flip reports the 2-available-seed mean ($26.3\%, 12.5\%$ over $n=[19,8]$). $^\S$3-seed unweighted mean \emph{including} \texttt{s4201}$^\star$'s single eligible same-carry trial ($1/1=100\%$ over $n_{\mathrm{same}}=[1,18,6]$; $38.9\%$ across \texttt{s4208}$^\star$/\texttt{s4209}$^\star$ alone).}
+\end{tabular}
+\end{table}
+
+\subsection{Multi-Column Cascades, Propagation Dissociation, and Comparator Mapping}
+\label{sec:cascade}
+
+\emph{Takeaway: Single-step Layer~4 DAS drives flat 2--5 column cascades across 6d--16d in \DfourH{}; downstream propagation is token-mediated across all four $2\times 2$ arms ($0/6{,}922$ valid \DfourH{} and $0/2{,}622$ \FullRoPE{} 6d--9d forced-clean-digit trials, plus $0.0\%$ under multi-layer patches), and off-manifold digit forcing is consistent with an empirical maximum-margin linear comparator near $a_j+b_j-d_j \approx 4.5$.}
+
+To test whether the transplanted carry acts as an intermediate computational state rather than a single-token readout bias, single-shot Layer~4 interventions at column $j$ (token index $\mathrm{pos}=L-1$, i.e., $d_{j-1}$) are followed by free AR rollout across $m\in\{0,1,2,3,4\}$ downstream columns. For $m\ge 1$, base columns $j,\dots,j+m-1$ satisfy $a_t+b_t=9$ followed by a terminating column $j+m$ with $a_{j+m}+b_{j+m}\le 8$ ($\{2,\dots,8\}$ if most-significant), so flipping $c_j$ cascades across $m+1$ consecutive output digits ($9\to 0$ or $0\to 9$, ending with $\pm 1$ at $j+m$). For the negative-cascade control ($m=0$), $a_j+b_j\in\{1,\dots,7\}$ so flipping $c_j$ must alter $d_j$ while leaving $d_{j+1}\dots d_{j+2}$ untouched. Primary cascade tables use ID-validated ranks ($r=4,8,1$ for \DfourH{}, where \texttt{s4209}$^\star$ tied at $98.3\%$ across $r\in\{1,4,8\}$ and broke ties toward lower rank; $r=4,4,8$ for \FullRoPE{}); fixed $r=8$ gives virtually identical 9d $m=2$ cascades for \DfourH{} ($82.2\%$ mean: $75.8\%, 71.9\%, 99.0\%$ vs.\ $81.5\%$). Three matched arms dissociate latent KV propagation from discrete token feedback:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item \textbf{DAS Free AR:} Patch post-block Layer~4 at token $d_{j-1}$ ($\mathrm{pos}=L-1$) via \eqref{eq:das}, emit $\hat{d}_j$, and decode $j+1,\dots,j+m$ freely.
+  \item \textbf{Forced Flipped Digit (No Patch):} Apply no internal patch; force $d_{\mathrm{target}}$ at step $j$ and decode freely.
+  \item \textbf{DAS Patch (KV Intact) + Forced Clean Digit:} Apply the identical Layer~4 DAS patch---populating perturbed Layers~5--8 KV caches at token $d_{j-1}$ (while Layers~1--4 KVs remain unpatched because patching is post-L4)---but force the appended token to stay $d_{\mathrm{clean}}$, then test whether columns $j+1,\dots,j+m$ cascade.
+\end{enumerate}
+
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_cascade_cross_length.pdf}
+  \caption{\textbf{Cross-length cascade transfer and bidirectional control.} \textbf{(a)} Conditional exact 3-column ($m=2$) cascades using the frozen 6d Layer~4 DAS subspace across 6d--16d per matched seed (\texttt{s4209}$^\star$ $r=1$: $99\%\to 91\%$; \texttt{s4201}$^\star$ $r=4$: $79\%\to 70\%$; \texttt{s4208}$^\star$ $r=8$: $71\%\to 59\%$), with valid-window denominators $n_{\mathrm{valid}}/100$ listed in the legend. \FullRoPE{} peaks at $27\%$ on 6d ID and has $n_{\mathrm{val}}\approx 0$ at 12d--16d (\texttt{N/A}). \textbf{(b)} Bidirectional control on 9d OOD ($m=0\text{--}4$, \DfourH{} 3-seed$^\star$ mean): carry injection ($0\to 1$: $84\%\text{--}96\%$ across $m=0\text{--}4$) and carry extinguishing ($1\to 0$: $68\%\text{--}90\%$) outperform full-residual patching (whose $19\%\text{--}23\%$ mean averages a bimodal $[0\%, 0\%, 56\%\text{--}68\%]$ split across post-readout \texttt{s4201}$^\star$/\texttt{s4208}$^\star$ vs.\ staged \texttt{s4209}$^\star$).}
+  \label{fig:cascade}
+\end{figure}
+
+\begin{table}[tbp]
+\centering
+\caption{\textbf{Multi-column causal carry cascades and three-way propagation dissociation across the $2\times 2$ factorial (3-seed$^\star$ conditional means, \%).} A single frozen 6d Layer~4 DAS patch drives exact 2--5 column cascades ($m=1\text{--}4$) across 6d--16d in \DfourH{} ($+$SSMax: $94.3\%\text{--}100.0\%$ same-carry unchanged; $-$SSMax: $97.1\%\text{--}98.7\%$) vs.\ $46.3\%\text{--}55.4\%$ on \FullRoPE{} ($\pm$SSMax), with $0.0\%$ random control (\texttt{Rand}) in all displayed rows. \texttt{DAS+ClnKV} yields \textbf{0.0\%} across all four arms on 6d--9d ($0/6{,}922$ valid \DfourH{} $\pm$SSMax trials across 6d--16d; $0/2{,}622$ \FullRoPE{} $\pm$SSMax 6d--9d trials, $1/2{,}724$ including 12d--16d). \texttt{Full-Res} on \DfourH{} $+$SSMax averages a bimodal $[0.0\%, 0.0\%, 64.0\%]$ split on 9d $m=2$.}
+\label{tab:cascade}
+\scriptsize
+\setlength{\tabcolsep}{2.7pt}
+\begin{tabular}{@{}llcccccccc@{}}
+\toprule
+Architecture & Setting (Cols) & DAS AR & $0\to 1$/$1\to 0$ & Forced Dig. & \textbf{DAS+ClnKV} & Same & Rand & Full-Res & $n_{\mathrm{valid}}$ (/100) \\
+\midrule
+\DfourH{} ($+$SS) & 6d $m=2$ (3 cols) & \textbf{83.0} & 88.7/77.3 & 99.7 & \textbf{0.0} & 100.0 & 0.0 & 20.7 & 100, 100, 100 \\
+\DfourH{} ($+$SS) & 9d $m=0$ (no-prop) & \textbf{87.3} & 84.4/90.0 & 100.0 & 100.0$^\dagger$ & 97.6 & 0.0 & 18.7 & 98, 96, 100 \\
+\DfourH{} ($+$SS) & 9d $m=1$ (2 cols) & \textbf{80.5} & 91.7/69.4 & 100.0 & \textbf{0.0} & 99.7 & 0.0 & 21.7 & 100, 95, 100 \\
+\DfourH{} ($+$SS) & 9d $m=2$ (3 cols) & \textbf{81.5} & 95.8/67.7 & 99.7 & \textbf{0.0} & 99.3 & 0.0 & 21.3 & 99, 96, 100 \\
+\DfourH{} ($+$SS) & 9d $m=3$ (4 cols) & \textbf{83.6} & 89.5/77.5 & 99.7 & \textbf{0.0} & 98.6 & 0.0 & 20.7 & 99, 93, 100 \\
+\DfourH{} ($+$SS) & 9d $m=4$ (5 cols) & \textbf{83.5} & 92.3/75.7 & 99.7 & \textbf{0.0} & 97.1 & 0.0 & 22.7 & 96, 91, 100 \\
+\DfourH{} ($+$SS) & 12d $m=2$ (3 cols) & \textbf{75.0} & 84.7/65.3 & 98.4 & \textbf{0.0} & 95.9 & 0.0 & 19.3 & 85, 78, 95 \\
+\DfourH{} ($+$SS) & 16d $m=2$ (3 cols) & \textbf{73.1} & 85.3/59.8 & 95.0 & \textbf{0.0} & 94.3 & 0.0 & 19.4 & 90, 58, 96 \\
+\midrule
+\DfourH{} ($-$SS) & 6d $m=2$ (3 cols) & \textbf{71.7} & 83.3/60.0 & 100.0 & \textbf{0.0} & \textbf{98.7} & 0.0 & 0.0 & 100, 100, 100 \\
+\DfourH{} ($-$SS) & 9d $m=2$ (3 cols) & \textbf{64.3} & 72.9/58.7 & 100.0 & \textbf{0.0} & \textbf{97.1} & 0.0 & 0.0 & 90, 83, 98 \\
+\FullRoPE{} ($+$SS) & 6d $m=2$ (3 cols) & 29.3 & 42.0/16.7 & 100.0 & 0.0 & 48.0 & 0.0 & 0.0 & 100, 100, 100 \\
+\FullRoPE{} ($+$SS) & 9d $m=2$ (3 cols) & 29.0 & 31.4/21.2 & 96.0 & 0.0 & 54.1 & 0.0 & 0.0 & 32, 52, 50 \\
+\FullRoPE{} ($-$SS) & 6d $m=2$ (3 cols) & 27.0 & 41.3/12.7 & 100.0 & 0.0 & 46.3 & 0.0 & 0.0 & 100, 100, 100 \\
+\FullRoPE{} ($-$SS) & 9d $m=2$ (3 cols) & 20.5 & 25.8/15.6 & 94.6 & 0.0 & 55.4 & 0.0 & 0.0 & 46, 54, 52 \\
+\bottomrule
+\multicolumn{10}{@{}l}{\scriptsize $^\dagger$At $m=0$, downstream columns should \emph{not} flip; $100.0\%$ indicates downstream digits remained cleanly unperturbed.}
+\end{tabular}
+\end{table}
+
+\paragraph{Results (\Cref{fig:hero}b, \Cref{fig:cascade}, \Cref{tab:cascade}).}
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Flat multi-column propagation across 2--5 columns and 16 digits:} On 9d OOD, \DfourH{} achieves $80.5\%$ ($m=1$), $81.5\%$ ($m=2$), $83.6\%$ ($m=3$), and $83.5\%$ ($m=4$) exact full-chain cascades without decay in ripple length (\texttt{s4209}$^\star$: $97\%\text{--}98\%$ across $m=1\text{--}4$; note that 9d $m=2$ initiates at $j\in\{2..5\}$ inside the 7d horizon while 12d/16d cascades include $j\ge 7$). On 16d $m=2$, the frozen 6d subspace drives $73.1\%$ mean cascades (\texttt{s4209}$^\star$: $90.6\%$, $n=96/100$; \texttt{s4201}$^\star$: $70.0\%$, $n=90/100$; \texttt{s4208}$^\star$: $58.6\%$, $n=58/100$). On $m=0$ specificity, conditioned on flipping column $j$, downstream columns remain untouched $100.0\%$ of the time ($257/257$). Full-residual patching is strongly bimodal ($0.0\%$ on post-readout \texttt{s4201}$^\star$/\texttt{s4208}$^\star$ due to $100\%$ donor copy vs.\ $56\%\text{--}68\%$ on staged \texttt{s4209}$^\star$; $64.0\%$ on 9d $m=2$).
+  \item \textbf{Bidirectional control and directional asymmetry:} Across $m=1\text{--}4$ on 9d, both carry injection ($0\to 1$: $89.5\%\text{--}95.8\%$) and carry extinguishing ($1\to 0$: $67.7\%\text{--}77.5\%$; \texttt{s4209}$^\star$ $96.0\%$) succeed well above controls, while exhibiting a consistent $12\text{--}28\pp$ gap favoring $0\to 1$ ($9\to 0$) over $1\to 0$ ($0\to 9$) on $a_j+b_j=9$ that reverses on non-wrapping $m=0$ ($84.4\%$ vs.\ $90.0\%$), pointing to digit-wrap readout asymmetry in post-readout seeds.
+  \item \textbf{Three-way dissociation, KV-cache verification, and multi-layer patching (shared across all four $2\times 2$ arms):} Whereas DAS Free AR ($81.5\%$ on \DfourH{} $+$SSMax; $64.3\%$ on \DfourH{} $-$SSMax) and Forced Flipped Digit ($99.7\%\text{--}100.0\%$) propagate carries on 9d $m=2$, \textbf{DAS Patch (KV Intact) + Forced Clean Digit yields 0.0\%} downstream cascade across the entire single-layer Layer~4 campaign on \DfourH{}---\textbf{$0/6{,}922$} valid \DfourH{} trials ($0/3{,}850$ $+$SSMax, $0/3{,}072$ $-$SSMax across 6d--16d)---and \textbf{$0/2{,}622$} valid single-layer \FullRoPE{} 6d--9d trials ($0/1{,}326$ $-$SSMax, $0/1{,}296$ $+$SSMax; $1/2{,}724$ including 12d--16d, from a single trial out of $n=19$ on \FullRoPE{} $+$SSMax \texttt{s4208}$^\star$ 12d $m=1$). Token-mediated propagation is therefore \emph{not} unique to Dual-Clock; rather, it appears to be a general mechanism of autoregressive LSD addition, while Dual-Clock's distinction lies in its selective, transferable internal carry controllability (retaining a $+41.7\pp\text{--}45.2\pp$ same-carry non-interference advantage with or without Log-SSMax). Forensic local controls on 9d $m=2$ ($n=99, 96, 100$) confirm two additional preconditions separately from the single-layer totals above: (i) patched L5--L8 KV caches genuinely diverge strongly from clean caches (relative L2 divergence $0.43\text{--}0.52$ for $K$ and $0.51\text{--}0.56$ for $V$ at L5, rising to $0.71\text{--}0.97$ at L8, max abs up to $3.67$) and persist verbatim into step $j+1$ with $0.0$ cache drift; and (ii) simultaneous multi-layer patches (\texttt{L3+L4}, which also modifies L4's KV cache, plus \texttt{L4+L5} and \texttt{L3+L4+L5}) yield \textbf{0.0\%} downstream cascade across an additional \textbf{$0/885$} multi-layer forced-clean-digit trials ($9/9$ seed$\times$combination cells; vs.\ $70.8\%\text{--}99.0\%$ Free AR for \texttt{L3+L4}). Because L1--L3 KVs remain unpatched, this provides strong evidence for digit-mediated carry propagation under the tested interventions without claiming to eliminate every hypothetical latent-state pathway.
+  \item \textbf{Mathematical identity vs.\ empirical off-manifold comparator (\Cref{fig:comparator}):} Base-10 addition obeys an exact local Markov identity recovering $c_{j+1}$ from operands and emitted digit $d_j = (a_j+b_j+c_j)\bmod 10$:
+  \begin{equation}
+    c_{j+1} \;=\; \left\lfloor \frac{a_j + b_j + c_j}{10} \right\rfloor \;=\; \1\!\left[a_j + b_j > d_j\right].
+    \label{eq:markov}
+  \end{equation}
+  Because Eq.~\eqref{eq:markov} is a mathematical tautology---and on $a_j+b_j=9$ cascades a naive detector $\1[d_j=0]$ would behave identically---an additional local control forced \emph{every} digit $d_j\in\{0,\dots,9\}$ (including mathematically impossible off-manifold digits) across five sum classes $s_j = a_j+b_j \in \{5, 8, 9, 10, 14\}$ on 9d sums ($n=30$/class/seed, $a_{j+1}+b_{j+1}\le 7$; \Cref{fig:comparator}, \Cref{app:controls}). Across all three seeds, non-carry garbage outputs are $0.0\%$ on $146/150$ cells, and the $50\%$ transition from predicting $c_{j+1}=1$ to $c_{j+1}=0$ shifts linearly with $s_j$: $d^*\approx 0.5$ at $s_j=5$, $3.5$ at $s_j=8$, $5.0$ at $s_j=9$, $6.0$ at $s_j=10$, and $9.0+$ at $s_j=14$ (e.g., on \texttt{s4209}$^\star$ at $s_j=9$, $d_j\in\{0,1,2,3\}$ all trigger $100\%$ $c_{j+1}=1$ while $d_j\in\{8,9\}$ trigger $0\%$). This directly refutes a naive $\1[d_j=0]$ lookup and reveals a behavioral decision boundary \textbf{consistent with a smooth maximum-margin linear comparator near $a_j + b_j - d_j \approx 4.5$}---the exact geometric midpoint separating valid non-carry pairs ($s_j-d_j\in\{-1,0\}$) from valid carry pairs ($s_j-d_j\in\{9,10\}$), coinciding identically with \eqref{eq:markov} on all valid decimal addition digits (characterizing the behavioral boundary rather than uniquely identifying the internal circuit).
+\end{itemize}
+
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig7_comparator_heatmap.pdf}
+  \caption{\textbf{Empirical off-manifold forced-digit comparator grid across all three synced \DfourH{} checkpoints (\texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$; 9d sums, $n=30$ valid items per row).} Each cell displays the empirical percentage of trials predicting outgoing carry $c_{j+1}=1$ when forcing emitted digit $d_j\in\{0,\dots,9\}$ at column sum $s_j = a_j+b_j\in\{5,8,9,10,14\}$ ($0.0\%$ non-carry garbage on $146/150$ cells). Outlined boxes mark valid decimal addition pairs (green: valid carry $s_j-d_j\in\{9,10\}$; orange: valid non-carry $s_j-d_j\in\{-1,0\}$); all unboxed cells are mathematically impossible off-manifold inputs. Across all three independently trained checkpoints, the $50\%$ behavioral transition closely tracks the dashed linear midpoint $a_j+b_j-d_j = 4.5$, refuting a naive $\1[d_j=0]$ heuristic.}
+  \label{fig:comparator}
+\end{figure}
+
+\subsection{Staged vs.\ Fused Readout Depth and Logit-Lens Corroboration}
+\label{sec:geometry}
+
+\emph{Takeaway: Seed-to-seed variation between 1D and 4D--8D Layer~4 carry subspaces tracks whether carry computation and digit readout are staged across layers (\texttt{s4209}$^\star$) or fused within/before Layer~4 (\texttt{s4201}$^\star$, \texttt{s4208}$^\star$), corroborated independently by non-interventional logit-lens trajectories.}
+
+In the 10-seed \DfourH{} cohort (\Cref{app:10seed}), identically configured seeds diverge at Layer~4 between near-1D carry axes (\texttt{s4209}: $r=1 \to 99.2\%$; \texttt{s4210}: $83.0\%$; \texttt{s4208}: $76.7\%$) and distributed 4D--8D subspaces (\texttt{s4201}: $r=1: 20.8\% \to r=8: 89.2\%$; \texttt{s4203}: $20.3\%\to 83.9\%$; \texttt{s4206}: $21.4\%\to 86.3\%$). Full L1--L8 layer sweeps (\Cref{fig:geometry}a--c; \Cref{app:layers}) paired with independent non-interventional \textbf{logit-lens} decoding (projecting each layer's post-block residual through the final RMSNorm and tied LM head over digits \texttt{0}--\texttt{9}, chance $=10\%$) reveal qualitative differences in how carry computation and answer readout are organized across depth:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{\texttt{s4209}$^\star$ (staged readout at L5):} \texttt{FullCopy} remains $0.0\%$ through Layer~4 (digit logit-lens top-1 $=13.5\%$, near chance) before jumping to $100.0\%$ at Layer~5 (logit-lens jumps to $45.4\%$; vocab top-1 $1.7\%\to 31.9\%$). At Layer~4, carry manipulation is nearly 1D ($r=1: 100.0\%$, $r=8: 99.2\%$); at Layer~5 (post-readout), $r=1$ drops to $26.9\%$ while $r=8$ retains $64.7\%$.
+  \item \textbf{\texttt{s4208}$^\star$ (early readout at L3--L4):} \texttt{FullCopy} reaches $56.3\%$ already at Layer~3 (where logit-lens digit top-1 already crosses chance to $25.2\%$ and $r=1$ peaks at $51.3\%$) and hits $100.0\%$ at Layer~4, where $r=1$ falls to $29.4\%$ while $r=8$ reaches $82.3\%$.
+  \item \textbf{\texttt{s4201}$^\star$ (fused carry and readout in L4):} At Layer~3, \texttt{FullCopy} is only $4.2\%$ (logit-lens $10.0\%$), yet $r=1$ is only $16.7\%$ (below the $20\%$ L1--L2 floor caused by perturbing token $d_{j-1}$'s embedding); both \texttt{FullCopy} ($4.2\%\to 99.2\%$), logit-lens ($10.0\%\to 31.7\%$; vocab top-1 $2.5\%\to 15.8\%$), and carry DAS ($r=8: 32.5\%\to 73.3\%$) surge simultaneously within Layer~4.
+\end{itemize}
+Thus, independent seeds do not execute a rigid $\pm 1$-layer shift of one identical two-stage circuit; rather, the intervention and logit-lens patterns are consistent with related computational organizations whose carry computation and digit readout are either \emph{staged} across separate blocks (\texttt{s4209}$^\star$) or \emph{fused} within a single block (\texttt{s4201}$^\star$, \texttt{s4208}$^\star$), while post-readout layers consistently require higher rank ($r=4\text{--}8$) to disentangle carry from answer readout. Notably, the $2\times 2$ Log-SSMax ablation provides an unexpected out-of-sample corroboration (\Cref{app:layers}): removing Log-SSMax on \texttt{s4209}$^\star$ shifts answer-readout onset one layer earlier (\texttt{FullCopy}: $9.3\%$ at L3 $\to 100.0\%$ at L4, vs.\ L4 $\to$ L5 with Log-SSMax), and its pure 1D carry axis shifts in exact lockstep one layer earlier to Layer~3 ($r=1: 94.1\%$, $r=8: 92.4\%$ at L3; falling to $r=1: 22.0\%$ post-readout at L4).
+
+\begin{figure}[tbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_layer_geometry_and_necessity.pdf}
+  \caption{\textbf{Readout-depth organization, partial-necessity ablation, and calibrated English overlap.} \textbf{(a--c) L1--L8 layer sweeps + non-interventional logit-lens on 9d OOD (matched \DfourH{} seeds$^\star$).} Rank-1 vs.\ rank-4--8 Layer~4 carry geometry tracks staged L5 readout (\texttt{s4209}$^\star$) vs.\ fused L4 (\texttt{s4201}$^\star$) and early L3 readout (\texttt{s4208}$^\star$), corroborated by digit-restricted logit-lens top-1 rising above $10\%$ chance at L5 ($45.4\%$), L4 ($31.7\%$), and L3 ($25.2\%$). \textbf{(d) Layer~4 8D mean-ablation.} Ablating $Q_{\mathrm{das}}$ induces $8.1\%\text{--}34.2\%$ errors ($255/256=99.6\%$ exact $\pm 1$ flips; $147/147=100\%$ on 6d/9d; $0.0\%\text{--}0.5\%$ random) while leaving $66\%\text{--}92\%$ accuracy intact, demonstrating high error purity alongside partial necessity. \textbf{(e) Calibrated English overlap ($262\text{k}$ validation tokens, out-of-sample $\mu$).} Ablating $Q_{\mathrm{das}}$ raises FW PPL by $+1.38\%$ mean vs.\ $+0.99\%\pm 0.08\%$ for 10 random 8D draws, $+0.14\%$ for Bottom-8 English PCA, and $+58.8\%$ for Top-8 English PCA.}
+  \label{fig:geometry}
+\end{figure}
+
+\subsection{Partial Causal Necessity, Calibrated English Overlap, and Shuffled Controls}
+\label{sec:ablation}
+
+\emph{Takeaway: Mean-ablating the 8D Layer~4 carry subspace produces $99.6\%$ exact $\pm 1$ carry-flip errors yet preserves $66\%\text{--}92\%$ accuracy (supporting partial necessity and additional carry-information pathways), exhibits modest polysemantic overlap with English comparable to random 8D subspaces, and exposes instructive capacity limits of shuffled DAS controls.}
+
+To test functional dependence alongside interchange sufficiency, Layer~4 mean-ablation ($h \leftarrow h - Q Q^\top (h - \mu)$) and two negative controls were evaluated on all three synced \DfourH{} checkpoints (\Cref{fig:geometry}d--e; complete per-seed breakdown including $r=1$ in \Cref{app:controls}).
+
+\paragraph{High $\pm 1$ error purity alongside partial causal necessity.}
+Under the initial in-sample-$\mu$ protocol, mean-ablating the frozen 8D subspace induces $8.1\% / 10.0\% / 24.4\%$ error on 6d ID, $11.2\% / 11.2\% / 26.9\%$ on 9d OOD, and $19.3\% / 19.1\% / 34.2\%$ on 12d OOD (\texttt{s4201}$^\star$/\texttt{s4208}$^\star$/\texttt{s4209}$^\star$; $n=141\text{--}160$), compared to $0.0\%$ ($0/960$ on 6d/9d) and $0.5\%$ (12d) for random 8D controls. Across all 9 seed$\times$length cells, \textbf{99.6\% of induced errors ($255/256$; $147/147 = 100.0\%$ on 6d and 9d)} are exact $\pm 1 \pmod{10}$ opposite-carry flips rather than arbitrary digits. Replicating with a strictly disjoint out-of-sample calibration split for $\mu$ confirms the exact same pattern: $13.1\% / 10.0\% / 31.3\%$ (6d), $13.1\% / 15.1\% / 25.6\%$ (9d), and $20.4\% / 30.5\% / 32.5\%$ (12d), with \textbf{$297/298$ ($99.7\%$; $173/173 = 100.0\%$ on 6d/9d)} exact $\pm 1$ flips (\Cref{app:controls}).
+
+Critically, total error rates of $8.1\%\text{--}34.2\%$ are strictly below the $50\%$ floor that any single sole carry bottleneck must suffer on a 50/50 balanced binary task. Even in staged-readout \texttt{s4209}$^\star$ at 9d ($r=8$), post-ablation accuracy simultaneously remains $76.3\%$ on $c=0$ and $70.0\%$ on $c=1$ ($87.5\%\text{--}93.8\%$ on both classes in \texttt{s4201}$^\star$/\texttt{s4208}$^\star$). Thus, $Q_{\mathrm{das}}$ exhibits strong interchange sufficiency ($82\%\text{--}100\%$) and nearly pure carry-error specificity ($99.6\%\text{--}99.7\%$), but only \textbf{partial causal necessity}: the results support additional carry-information pathways outside $Q_{\mathrm{das}}$ (e.g., via $(I-QQ^\top)h_4$ or Layers~5--8 attention reading $(a_{j-1},b_{j-1},d_{j-1})$ from unpatched L1--L4 caches), although exact bypass circuits have not yet been localized, so Layer~4 in \texttt{s4209}$^\star$ is a strongly aligned staged representation rather than a sole bottleneck. Rank-1 ablation also exposes non-nested instability on early-readout \texttt{s4208}$^\star$ ($37.1\%$ error at 9d with $32.2\%$ non-carry garbage, matching $\cos(Q_{r=1}, v_{\mathrm{diff}})=0.082$; vs.\ $3.1\%$ and $19.5\%$ pure $\pm 1$ errors on \texttt{s4201}$^\star$/\texttt{s4209}$^\star$).
+
+\paragraph{Calibrated polysemantic overlap with English.}
+Ablating the same Layer~4 8D carry subspace across every token position on $512$ strided FineWeb-Edu validation sequences ($262{,}144$ tokens, disjoint 64-sequence calibration for $\mu$, clean baseline PPL $23.13\text{--}23.20$ matching \Cref{tab:matched}) increases PPL by $+1.38\%$ (\texttt{s4201}$^\star$), $+1.76\%$ (\texttt{s4208}$^\star$), and $+0.99\%$ (\texttt{s4209}$^\star$) (mean $+1.38\%$). Calibrating against three anchors (\Cref{fig:geometry}e; \Cref{app:controls}): 10 independent random 8D orthonormal draws average $+0.99\% \pm 0.08\%$ ($+1.06\%, +0.97\%, +0.93\%$), Bottom-8 English PCA directions average $+0.14\%$, and Top-8 English PCA directions explode PPL by \textbf{$+58.8\%$} ($+51.4\%, +70.8\%, +54.2\%$). Because $Q_{\mathrm{das}}$ captures $1.62\%\text{--}1.89\%$ of English Layer~4 variance (vs.\ $1.56\%$ random expectation) and impacts PPL slightly above or comparable to random 8D subspaces, the carry subspace is \emph{not} orthogonal to natural language---rather, it exhibits modest polysemantic superposition with prose while remaining $\sim 43\times$ less disruptive to English than primary linguistic PCA axes. (An earlier 64-sequence local diagnostic with clean PPL $17.8$ showed the same relative ordering: $+1.38\%$ vs.\ $+1.22\%$ random.)
+
+\paragraph{Permuted-target and binary-shuffled DAS controls.}
+Two label-permutation controls probe DAS's capacity to fit misaligned targets on the 160 6d pairs (\Cref{app:controls}):
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item \textbf{10-way target-digit permutation} (permuting counterfactual target tokens $d_{\mathrm{target}}$ across equations within each batch): yields $21.9\% / 33.1\% / 34.2\%$ nominal 9d flips, accompanied on readout-mixed \texttt{s4201}$^\star$/\texttt{s4208}$^\star$ by $16.0\%/8.5\%$ donor copy and $45.4\%/29.7\%$ non-carry garbage digits, whereas on staged \texttt{s4209}$^\star$ it yields $34.2\%$ clean carry flips ($0.8\%$ copy, $0.8\%$ garbage, $64.2\%$ unchanged)---illustrating that even misspecified cross-entropy pushing logits away from $d_{\mathrm{clean}}$ can partially align with the dominant Layer~4 carry axis.
+  \item \textbf{True binary carry-label permutation} (randomly assigning targets $50/50$ to $\{d_{\mathrm{clean}}, d_{\mathrm{target}}\}$ independently of donor carry): produces $0.0\%\text{--}1.7\%$ garbage and $0.0\%$ donor copy, yet still reaches $33.6\% / 43.2\% / 54.2\%$ 9d flips ($39\text{--}45\pp$ below true DAS's $73.3\%\text{--}99.2\%$). Because $50\%$ of shuffled pairs still require flipping $d_{\mathrm{clean}}\to d_{\mathrm{target}}$ using opposite-carry donors, cross-entropy over an 8D subspace still extracts partial carry alignment---an important methodological reminder that true DAS specificity must be established jointly with same-carry, random-orthogonal, propagated-carry, and natural-manifold checks rather than label shuffling alone.
+\end{enumerate}
+
+%======================================================================
+\section{Failure Modes, Limitations, and Scope Boundaries}
+\label{sec:limits}
+%======================================================================
+
+Six concrete failure modes and scope boundaries bound the conclusions of this study:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Zero-shot unseen prompt wrapper failure ($0.0\%$):} Even after training on $3{,}888$ procedural templates (\texttt{Proc-FC}) or an explicit \texttt{[CALC]} suffix routing token before digit generation, 30M \DfourH{} scores $0.0\%\text{--}0.1\%$ on completely unseen prompt phrasings and lexicons. Explicit \texttt{[CALC]} routing set a single-seed record on \texttt{s4201} ($66.5\%$ 12d AR, $57.0\%$ 16d AR), yet \texttt{s4201} accounted for $99\%$ of that 3-seed group's 16d successes ($0.3\%$ mean on the other two seeds; \Cref{app:10seed}) and still scored $0.0\%$ on unseen wrappers. Generalizing across arbitrary natural-language wrappers remains unresolved and likely requires broader instruction diversity and larger capacity.
+  \item \textbf{Initialization--data interaction and cross-cohort variance:} Factor-swapping initialization, data order, and offset seeds between \texttt{s4201} and \texttt{s4202} (\Cref{app:10seed}) strongly implicates initialization (\texttt{init=4201} reaches $95.4\%$ 8d, $92.4\%$ 9d, $38.0\%$ 12d AR / $68.0\%$ \texttt{TF-Dig}, whereas \texttt{data=4201} on \texttt{init=4202} drops to $75.6\%$ 8d, $45.6\%$ 9d, $2.0\%$ 12d). Because matched all-4202 reaches $97.0\%$ 8d / $89.4\%$ 9d, long-horizon generalization reflects a nonlinear $\text{init}\times\text{data}$ interaction. Moreover, retraining identical seeds across independent GPU cohorts shifts long-horizon AR substantially (\texttt{s4208} drops from $54.5\%$ 12d / $24.5\%$ 16d in the 10-seed cohort to $6.0\% / 5.5\%$ in \texttt{s4208}$^\star$ while its L4 $r=1$ DAS drops $76.7\%\to 29.4\%$; \texttt{s4209} rises $59.6\%\to 79.4\%$ on 9d), underscoring the limits of small-seed inference.
+  \item \textbf{Long-horizon wall at 24--100 digits ($0.0\%$):} Unconditional exact match falls to $0.0\%$ at 24d--100d. Two plausible barriers contribute: trailing-digit termination collapse (\Cref{sec:pareto}) and periodic $\Z_{24}$ Fourier ring aliasing at length 24 ($j=24$ wraps onto $j=0$), although the exact causal share of wrapping vs.\ stopping at 24d has not been separately intervened upon. Furthermore, removing the Fourier ring (\PureIso{}) degrades 9d accuracy to $29.9\%$, leaving open how to preserve exact $\Z$-symmetry without sacrificing accuracy.
+  \item \textbf{Purposive $n=3$ matched sampling and missing intermediate subcomponent ablations:} The completed $2\times 2$ Architecture $\times$ Log-SSMax factorial resolves the Log-SSMax baseline confound (attributing the absolute English PPL drop to Log-SSMax and the mechanistic controllability gap to Dual-Clock). Two comparison limits nevertheless remain: (i) the $2\times 2$ factorial uses three purposively selected seeds (\texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$) rather than fresh prospectively drawn seeds, so paired $t$-tests remain exploratory and larger prospective replication is needed; and (ii) DAS and cascade suites have not yet been evaluated on intermediate subcomponents (\PureIso{} without the $\Z_{24}$ ring, Arm~C Fourier-only without IsoRoPE, or matched Abacus / Position Coupling mixed-LM baselines), so the mechanistic gap is established for \DfourH{} ($\pm$Log-SSMax) relative to \FullRoPE{} ($\pm$Log-SSMax) rather than decomposed across every architectural subcomponent.
+  \item \textbf{Unexamined prose-digit side effects:} Because \DfourH{} identifies digits purely by vocabulary ID, it freezes $p_{\mathrm{text}}$ and applies LSD Fourier rings to digits embedded inside ordinary text (dates, years, measurements, code). Aggregate FineWeb-Edu PPL ($>98\%$ non-digit) could mask localized degradation on number-heavy prose, which requires targeted evaluation.
+  \item \textbf{Scale, formatting, and task scope:} All experiments use 30M-parameter models, forced single-digit BPE tokenization, LSD digit order, and addition evaluation (subtraction was trained but not separately evaluated for OOD borrow circuits). Extending this analysis to MSD ordering, multiplication/division, standard multi-digit tokenizers, and 150M--1B+ models remains essential future work, and independent third-party reproduction has not yet occurred.
+\end{enumerate}
+
+%======================================================================
+\section{Discussion, Reproducibility, and AI Disclosure}
+\label{sec:discussion}
+%======================================================================
+
+\paragraph{Architectural symmetry and mechanistic controllability.}
+Conventional mechanistic interpretability treats trained neural networks as fixed artifacts to be reverse-engineered post hoc. The completed $2\times 2$ matched contrast in \Cref{sec:contrast} supports a complementary design-oriented perspective: \emph{two parameter-matched Transformers with identical $99.93\%\text{--}99.99\%$ in-distribution behavioral accuracy can organize the same arithmetic task into markedly different internal representations, and the Dual-Clock positional architecture---independently of Log-SSMax attention scaling---encourages more selectively controllable, cross-length transferable causal subspaces.} Rather than establishing a universal principle, this controlled 30M case study illustrates how interpretability can be investigated as an architectural design objective alongside generalization. Organizing \DfourH{} conceptually across three levels---learned weights implementing the transformation, low-dimensional residual subspaces encoding selectively steerable carry states (aligned at $\cos=0.84$ with natural activations, alongside additional carry-information pathways under ablation), and generated tokens acting as externalized symbolic working memory with behavior consistent with a maximum-margin linear comparator ($a_j+b_j-d_j\approx 4.5$)---connects its cross-length transfer with its token-mediated autoregressive loop. Whether this architectural principle extends to MSD arithmetic, multiplication, code execution, tabular reasoning, or larger scales (150M--1B+) remains an open empirical question.
+
+\paragraph{Potential connection to activation-level numerical verification.}
+From a future verification perspective, selectively controllable computational subspaces offer concrete candidate targets for studying activation-level monitoring, local numerical error bounds, computational abstraction checks, and precision-aware execution. Crucially, however, neither DAS causal alignment, mechanistic interpretability, nor exact positional shift invariance constitutes a formal numerical correctness certificate for neural reasoning: architectural invariance, floating-point numerical accuracy, local causal controllability, end-to-end behavioral generalization, and formal verification of specified model properties remain distinct requirements.
+
+\paragraph{Reproducibility, artifact release, and compute transparency.}
+All training runs executed on cloud NVIDIA H100 80GB GPUs (supplemented by local RTX~3060~Ti runs at $\$0$ cloud cost for unbroken FP64 verification, propagated-carry audits, off-manifold comparator grids, multi-layer KV-divergence checks, logit-lens trajectories, calibrated English overlap, and necessity ablations) for a verified cumulative cloud expenditure of \textbf{\$209.81} across 12 stages ($\$195.12$ across the 11 initial stages---including $\$32.53$ for the 16-run 10-seed/decomposition/routing stage and $\$19.46$ for the 6-run primary matched stage---plus $\$14.69$ for Stage~12; \Cref{app:hyperparams}). All figures, statistical tests, and table checks run directly against locked JSON artifacts (\texttt{master\_data.json}). The companion \texttt{v1.0.0} release is hosted at \href{https://github.com/kaicianflone/dual-clock-transformers}{\nolinkurl{github.com/kaicianflone/dual-clock-transformers}} (code, tokenizer, \texttt{Proc-FC} generators, DAS harnesses, locked JSONs, and frozen 6d DAS bases; Apache-2.0 for code/weights/tokenizer subject to FineWeb-Edu ODC-BY~1.0 attribution, CC-BY-4.0 for manuscript/figures/results) and \href{https://huggingface.co/kfrancesco1/dual-clock-transformers}{\nolinkurl{huggingface.co/kfrancesco1/dual-clock-transformers}} (the three lossless FP32 \texttt{Dual-Clock-D4H-30M} checkpoints \texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$ in \texttt{.safetensors} and \texttt{.pt} formats, plus all 12 frozen 6d DAS bases and SHA-256 manifests). These three checkpoints support \emph{exact checkpoint reproduction}; by contrast, \FullRoPE{}, \DfourH{} $-$Log-SSMax, 10-seed, and earlier ablation weights were not archived locally and support \emph{script-level retraining reproducibility} from released code and seeds (subject to BF16 GPU nondeterminism in \Cref{sec:limits}).
+
+\paragraph{Generative AI disclosure.}
+Generative AI assistants, including Antigravity / Gemini and OpenAI Codex / ChatGPT, were used substantively for PyTorch and CUDA engineering, experimental harness implementation, statistical aggregation, proof checking, literature verification, and manuscript editing. As the sole author, I directed the research questions, architectural designs, experimental protocols, preregistered evaluation criteria, negative controls, and scientific interpretation. I reviewed and approved the reported findings---including forensic verification of reported metrics against locked artifacts---and assume sole and full responsibility for the methodology, results, and conclusions presented in this work; no AI system is an author or collaborator.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+%======================================================================
+\clearpage
+\appendix
+\section{Complete Proof of Proposition~\ref{prop:shift} and Precision Verification}
+\label{app:proof}
+%======================================================================
+
+\begin{proof}[Full Proof of \Cref{prop:shift}]
+Let $x = (x_1,\dots,x_T) \in \{1,\dots,V\}^T$ be any token sequence with deterministic digit indicator $m_t \in \{0,1\}$, packed document IDs $\mathrm{doc}(t)$, fixed linguistic clock $p_{\mathrm{text}} \in \Z_{\ge 0}^T$, 1-based document positions $n_t \in \Z_{\ge 1}^T$, and digit clock $p_d \in \Z_{\ge 0}^T$. For any base $\theta > 0$ and even head dimension $d_h$, define the block-diagonal rotary matrix $R_\theta(u) = \bigoplus_{c=0}^{d_h/2-1} r(\omega_c u) \in SO(d_h)$, where $\omega_c = \theta^{-2c/d_h}$ and $r(\phi) = \bigl(\begin{smallmatrix}\cos\phi & -\sin\phi \\ \sin\phi & \cos\phi\end{smallmatrix}\bigr)$, obeying $R_\theta(u)^\top R_\theta(v) = R_\theta(v-u)$ for all $u,v\in\R$. For each layer $\ell$, head $h$, and query/key indices $(i,j)$, let $A_{ij}^{(\ell,h)} = \tilde{q}_i^{(\ell,h)\top}\tilde{k}_j^{(\ell,h)}/\sqrt{d_h} + M_{ij}^{(\ell,h)}$ denote the pre-softmax attention logit with additive causal/document/modality mask $M_{ij}^{(\ell,h)} \in \{0,-\infty\}$.
+
+Let $\{s_d\} \subset \Z$ be any family of integer shifts applied uniformly within each document, setting $p_d'(t) = p_d(t) + s_{\mathrm{doc}(t)}$ while holding $x$, $p_{\mathrm{text}}$, and $n_t$ fixed (in implementation, requiring $0 \le p_d'(t) < M=1024$ so index clamping is inactive). We show by induction on layer $\ell \in \{0,\dots,L\}$ that residual activations satisfy $H^{(\ell)}(x; p_{\mathrm{text}}, p_d') = H^{(\ell)}(x; p_{\mathrm{text}}, p_d)$ over $\R$.
+
+\textbf{Base case ($\ell = 0$).} Because \PureIso{} omits the $\Z_{24}$ Fourier ring, $H^{(0)}_t = E[x_t]$ depends solely on token ID $x_t$ and is independent of $p_d$.
+
+\textbf{Inductive step ($\ell - 1 \to \ell$).} Assume $H^{(\ell-1)}$ is invariant to $\{s_d\}$. RMSNorm, the linear projections $W_Q$, $W_K$, $W_V$, $W_O$, and the SwiGLU MLP act token-wise independently of $p_d$, yielding invariant unrotated $q_i, k_j, v_j$. In implementation, rotary maps act on $q_i, k_j$ \emph{before} scaling $q_i$ by $\alpha_{i,h} = 1 + \mathrm{clamp}(s_h,0,2)\log n_i$; since this Log-SSMax factor is independent of $p_d$ and commutes with linear orthogonal maps, $\tilde{q}_i = \alpha_{i,h} M_i q_i$ preserves exact shift cancellation. We verify $A_{ij}^{(\ell,h)}$ for every causal same-document pair ($j \le i$ with $\mathrm{doc}(j)=\mathrm{doc}(i)=d$):
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Layers $\ell \in \{1,2\}$ (Digit-Masked Text RoPE):} Token $t$ applies $M_t = R_{\theta_{\mathrm{text}}}(p_{\mathrm{text}}(t))$ if $m_t=0$ and $M_t = I$ if $m_t=1$ ($\theta_{\mathrm{text}}=10{,}000$). Neither same-modal nor cross-modal ($m_i\neq m_j$) attention scores depend on $p_d$, so $A_{ij}^{(\ell,h)}$ is invariant. (Implementation note: $p_{\mathrm{text}}$ is 1-based on non-digits, requiring $\le M-1=1023$ non-digits per document, satisfied at context length $T=512$.) Under operand dilation $L\to L'$ preserving non-digit tokens, let $\pi$ be the order-preserving bijection between original and dilated non-digit indices; because $p_{\mathrm{text}}$ freezes on digits ($m_t=1$), $p'_{\mathrm{text}}(\pi(j)) - p'_{\mathrm{text}}(\pi(i)) = p_{\mathrm{text}}(j) - p_{\mathrm{text}}(i)$ for all non-digit pairs.
+  \item \textbf{Layers $\ell \in \{3,\dots,8\}$, Heads $h \in \{5,\dots,8\}$ (Global NoPE):} $M_t=I$, so $A_{ij}^{(\ell,h)}$ is independent of $p_d$.
+  \item \textbf{Layers $\ell \in \{3,\dots,8\}$, Heads $h \in \{1,\dots,4\}$ (Modality-Isolated Digit-RoPE):} Cross-document pairs ($\mathrm{doc}(i)\neq \mathrm{doc}(j)$) and cross-modal pairs ($m_i \neq m_j$) have $M_{ij}^{(\ell,h)}=-\infty$, while every diagonal $(i,i)$ satisfies $m_i=m_i$ and $\mathrm{doc}(i)=\mathrm{doc}(i)$, ensuring every softmax row is non-empty. For every unmasked same-document digit pair ($m_i=m_j=1$, $\mathrm{doc}(i)=\mathrm{doc}(j)=d$), both tokens share shift $s_d$, giving
+  \begin{align*}
+    \big(\alpha_{i,h} R_{\theta_d}(p_d(i)+s_d)\,q_i\big)^\top \big(R_{\theta_d}(p_d(j)+s_d)\,k_j\big)
+    &= \alpha_{i,h}\,q_i^\top R_{\theta_d}\!\big((p_d(j)+s_d)-(p_d(i)+s_d)\big) k_j \\
+    &= \alpha_{i,h}\,q_i^\top R_{\theta_d}\!\big(p_d(j)-p_d(i)\big) k_j.
+  \end{align*}
+  Non-digit queries ($m_i=0$) attend only to non-digits ($m_j=0$) with $M_t=I$, independent of $p_d$. Conversely, shifting two operands inside the same document by \emph{unequal} offsets $s_1\neq s_2$ shifts $p_d(a_j)-p_d(b_j)$ by $s_1-s_2\neq 0$, intentionally breaking invariance because Heads~1--4 align operands via equal place value.
+\end{itemize}
+By induction across layers and the final RMSNorm plus tied LM head, output logits are identically invariant over $\R$. (During cached autoregressive decoding in \texttt{generate\_cached\_with\_patch}, single-document evaluation is assumed so no cross-document boundary occurs.)
+\end{proof}
+
+\paragraph{Numerical precision forensics (unbroken FP64 vs.\ FP32-downcast RMSNorm vs.\ BF16).}
+Evaluating trained checkpoints at $k=0$ vs.\ $k=137$: in the original \texttt{RMSNorm.forward()} implementation (\texttt{x.float()}), casting FP64 activations through FP32 quantized the $\sim 10^{-14}$ rotary residual below FP32 machine epsilon ($\approx 1.19\times 10^{-7}$), producing literal $0.0$ across 10M (\texttt{MFFC-6}, $n=3$; \texttt{orig}, $n=10$) and 30M (Arm~E, $n=3$) runs. Replacing \texttt{RMSNorm} with unbroken FP64 arithmetic confirms \Cref{prop:shift} to true IEEE-754 binary64 machine precision: \PureIso{} yields \textbf{$1.421\times 10^{-14}$ max absolute logit delta} ($8.150\times 10^{-16}$ relative) at $k=0$ vs.\ $k=137$ ($1.599\times 10^{-14}$ at $k=0$ vs.\ $k=24$), while hybrid \DfourH{} yields \textbf{$1.599\times 10^{-14}$} at $k=0$ vs.\ $k=24$ (exact $\Z_{24}$ periodicity) versus $1.098$ at $k=137\equiv 17 \pmod{24}$ ($0.765$ on Arm~D; $2.76\text{--}3.40\pp$ BF16 empirical shift spread). Removing modality isolation destroys cancellation ($4.556$ max delta, $70.8\pp$ spread at 10M $n=1$; $50.4\pp$ spread, $4.29$ FP32 delta at 30M $n=2$).
+\FloatBarrier
+
+%======================================================================
+\section{10-Seed Replication and Seed-4201 Decomposition}
+\label{app:10seed}
+%======================================================================
+
+\Cref{tab:10seed} reports all 10 individual seeds of the 30M \DfourH{} \texttt{Proc-FC} replication cohort, including fixed-rank $r=8$ Layer~4 DAS 9d transfer (zero post-hoc OOD rank selection). \Cref{tab:decomp} details the seed-4201 factor decomposition (\texttt{init} vs.\ \texttt{data} vs.\ $k$) and the explicit \texttt{[CALC]} suffix routing cohort.
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Per-seed results for 10 independent 30M \DfourH{} seeds (\texttt{s4201}--\texttt{s4210}, \texttt{Proc-FC}).} Accuracy, flip, and copy columns are in \%. \texttt{Tr.} is the count of 12d sums (/200) failing solely from extra trailing digits (sample SD $=26.5$; \texttt{TF-Stop} equals \texttt{12d AR} on 9/10 seeds and $+0.5\pp$ on \texttt{s4205}). \texttt{r1}, \texttt{r4}, \texttt{r8} are frozen 6d Layer~4 DAS 9d flips; \texttt{r8 Cp/Ct} are fixed-$r=8$ donor copy and random orthogonal control ($0.08\%$ / $0.17\%$ mean); \texttt{FC} is full-residual 9d donor answer copy.}
+\label{tab:10seed}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}lrrrrrrrrrrrrrrr@{}}
+\toprule
+Seed & 8d & 9d & 10d & 11d & 12d AR & 12d TF-Dig & Tr. & 16d AR & 16d TF-Dig & r1 & r4 & r8 & r8 Cp/Ct & FC & FW / WT2 \\
+\midrule
+4201 & 92.2 & 84.4 & 71.2 & 64.8 & 25.0 & 51.5 & 53 & 4.5 & 40.5 & 20.8 & 81.7 & 89.2 & 0.0/0.0 & 100.0 & 23.11 / 33.57 \\
+4202 & 97.0 & 89.4 & 71.8 & 43.8 & 17.5 & 36.0 & 37 & 3.0 & 22.5 & 28.3 & 69.2 & 69.2 & 0.8/0.0 & 100.0 & 23.17 / 33.10 \\
+4203 & 94.2 & 80.0 & 59.0 & 38.2 & 7.0 & 32.0 & 50 & 0.0 & 5.5 & 20.3 & 81.4 & 83.9 & 0.0/0.8 & 99.2 & 23.23 / 32.99 \\
+4204 & 63.8 & 28.6 & 10.0 & 3.6 & 1.0 & 1.5 & 1 & 0.0 & 0.0 & 23.2 & 57.1 & 65.2 & 0.0/0.9 & 100.0 & 23.27 / 33.48 \\
+4205 & 92.2 & 81.6 & 68.6 & 38.0 & 9.0 & 12.5 & 6 & 0.0 & 5.5 & 29.2 & 67.5 & 67.5 & 0.0/0.0 & 87.5 & 23.14 / 33.02 \\
+4206 & 93.2 & 71.0 & 51.6 & 24.0 & 3.0 & 12.0 & 18 & 0.5 & 1.5 & 21.4 & 83.8 & 86.3 & 0.0/0.0 & 99.2 & 23.24 / 33.18 \\
+4207 & 92.8 & 80.2 & 59.8 & 42.8 & 20.0 & 61.5 & 83 & 0.5 & 33.0 & 22.0 & 74.6 & 81.4 & 0.0/0.0 & 67.0 & 23.14 / 33.20 \\
+4208 & 96.6 & 84.6 & 65.4 & 52.4 & 54.5 & 56.0 & 3 & 24.5 & 27.0 & 76.7 & 88.3 & 87.5 & 0.0/0.0 & 98.3 & 23.21 / 32.98 \\
+4209 & 72.2 & 59.6 & 55.4 & 50.4 & 21.0 & 41.5 & 41 & 7.5 & 24.0 & 99.2 & 98.3 & 100.0 & 0.0/0.0 & 0.0 & 23.14 / 32.93 \\
+4210 & 92.2 & 80.6 & 59.2 & 32.0 & 8.5 & 18.0 & 19 & 0.5 & 1.0 & 83.0 & 83.9 & 85.6 & 0.0/0.0 & 10.2 & 23.26 / 33.75 \\
+\midrule
+\textbf{Mean} & \textbf{88.6} & \textbf{74.0} & \textbf{57.2} & \textbf{39.0} & \textbf{16.7} & \textbf{32.3} & \textbf{31.1} & \textbf{4.1} & \textbf{16.1} & \textbf{42.4} & \textbf{78.6} & \textbf{81.6} & \textbf{0.1/0.2} & \textbf{76.1} & \textbf{23.19 / 33.22} \\
+\textbf{Med.} & \textbf{92.5} & \textbf{80.4} & \textbf{59.5} & \textbf{40.5} & \textbf{13.3} & \textbf{34.0} & \textbf{28.0} & \textbf{0.5} & \textbf{14.0} & \textbf{25.8} & \textbf{81.5} & \textbf{84.8} & \textbf{0.0/0.0} & \textbf{98.7} & \textbf{23.19 / 33.14} \\
+\textbf{SD} & 11.2 & 18.0 & 17.9 & 16.8 & 15.6 & 20.7 & 26.5 & 7.6 & 15.0 & 30.9 & 11.8 & 11.0 & 0.3/0.4 & 38.9 & 0.06 / 0.28 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Seed-4201 factor decomposition (\texttt{init} vs.\ \texttt{data} vs.\ $k$) and explicit \texttt{[CALC]} suffix routing (30M \DfourH{}, \%).} \texttt{Eq-Len FC} is equal-length full-carry accuracy (8d--12d); \texttt{Unseen Fmt} is zero-shot accuracy on unseen prompt wrappers and lexicons.}
+\label{tab:decomp}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+Run / Group & 8d & 9d & 10d & 11d & 12d AR/TF-Dig & 16d AR/TF-Dig & Eq-Len FC & Unseen Fmt & FW / WT2 \\
+\midrule
+Seed 4201 (all 4201) & 92.2 & 84.4 & 71.2 & 64.8 & 25.0 / 51.5 & 4.5 / 40.5 & 73.8 & 0.0 & 23.11 / 33.57 \\
+Swap init=4201 (data/$k$=4202) & 95.4 & 92.4 & 76.6 & 54.4 & 38.0 / 68.0 & 0.5 / 31.5 & 83.1 & 0.0 & 23.12 / 33.49 \\
+Swap data=4201 (init/$k$=4202) & 75.6 & 45.6 & 19.2 & 14.6 & 2.0 / 2.0 & 0.0 / 1.0 & 25.6 & 0.0 & 23.25 / 33.00 \\
+Swap $k$=4201 (init/data=4202) & 93.4 & 74.2 & 44.4 & 28.4 & 5.0 / 16.0 & 6.0 / 12.5 & 53.1 & 0.0 & 23.18 / 32.88 \\
+Seed 4202 (all 4202 control) & 97.0 & 89.4 & 71.8 & 43.8 & 17.5 / 36.0 & 3.0 / 22.5 & 65.6 & 0.0 & 23.17 / 33.10 \\
+\midrule
+\texttt{[CALC]} routed (3-seed mean) & 94.7 & 78.5 & 66.5 & 46.6 & 26.5 / 46.7 & 19.2 / 26.3 & 68.3 & 0.0 & 23.15 / 32.74 \\
+\quad \textit{of which routed \texttt{s4201}} & 93.4 & 89.0 & 82.4 & 77.8 & 66.5 / 80.5 & 57.0 / 72.0 & 75.0 & 0.0 & 23.08 / 32.60 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\FloatBarrier
+
+%======================================================================
+\section{Full Layer-by-Layer (L1--L8) Sweep and Logit-Lens}
+\label{app:layers}
+%======================================================================
+
+\Cref{tab:layers} reports complete L1--L8 DAS, full-residual copy, and logit-lens sweeps for the six primary matched runs (\DfourH{} $+$SSMax and \FullRoPE{} $-$SSMax), and \Cref{tab:layers_2x2} reports the corresponding L1--L8 sweeps for the six Stage~12 $2\times 2$ factorial control runs (\DfourH{} $-$SSMax and \FullRoPE{} $+$SSMax), including the lockstep L5/L4$\to$L4/L3 shift on \DfourH{} $-$SSMax \texttt{s4209}$^\star$.
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Complete L1--L8 DAS, full-residual copy (\texttt{FullCopy}), and logit-lens sweeps across all 6 matched runs (\%).} Independent DAS subspaces are trained strictly on 160 6d ID pairs at each layer $\ell\in\{1,\dots,8\}$ and evaluated on held-out 6d ID ($r=8$) and zero-shot 9d OOD ($r=1$, $r=8$, and \texttt{FullCopy}). Peak layer per DAS row is bolded. \texttt{LogitLens} gives 9d OOD digit-restricted top-1 accuracy (chance $=10\%$; $n=119\text{--}120$).}
+\label{tab:layers}
+\scriptsize
+\setlength{\tabcolsep}{4.3pt}
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+Matched Run & Metric (\%) & L1 & L2 & L3 & L4 & L5 & L6 & L7 & L8 \\
+\midrule
+\multirow{5}{*}{\DfourH{} \texttt{s4201}$^\star$}
+ & 6d ID DAS ($r=8$) & 17.5 & 17.5 & 34.2 & \textbf{75.8} & 45.8 & 47.5 & 16.7 & 6.7 \\
+ & 9d OOD DAS ($r=1$) & 20.0 & 20.0 & 16.7 & \textbf{60.0} & 27.5 & 22.5 & 8.3 & 0.8 \\
+ & 9d OOD DAS ($r=8$) & 20.0 & 20.8 & 32.5 & \textbf{73.3} & 55.0 & 46.7 & 18.3 & 9.2 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 4.2 & 99.2 & 100.0 & 100.0 & 100.0 & 100.0 \\
+ & 9d \texttt{LogitLens} (dig) & 5.8 & 10.8 & 10.0 & 31.7 & 49.2 & 91.7 & 100.0 & 100.0 \\
+\midrule
+\multirow{5}{*}{\DfourH{} \texttt{s4208}$^\star$}
+ & 6d ID DAS ($r=8$) & 20.8 & 24.2 & 67.5 & \textbf{75.8} & 48.3 & 35.0 & 22.5 & 4.2 \\
+ & 9d OOD DAS ($r=1$) & 20.2 & 20.2 & \textbf{51.3} & 29.4 & 26.1 & 9.2 & 2.5 & 3.4 \\
+ & 9d OOD DAS ($r=8$) & 21.0 & 21.9 & 70.6 & \textbf{82.3} & 47.9 & 31.1 & 16.0 & 4.2 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 56.3 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+ & 9d \texttt{LogitLens} (dig) & 4.2 & 10.9 & 25.2 & 26.9 & 41.2 & 89.1 & 98.3 & 100.0 \\
+\midrule
+\multirow{5}{*}{\DfourH{} \texttt{s4209}$^\star$}
+ & 6d ID DAS ($r=8$) & 28.3 & 29.2 & 70.0 & \textbf{98.3} & 55.8 & 32.5 & 10.8 & 7.5 \\
+ & 9d OOD DAS ($r=1$) & 28.6 & 29.4 & 64.7 & \textbf{100.0} & 26.9 & 22.7 & 3.4 & 0.0 \\
+ & 9d OOD DAS ($r=8$) & 27.7 & 25.2 & 69.8 & \textbf{99.2} & 64.7 & 37.0 & 13.4 & 8.4 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 0.0 & 0.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+ & 9d \texttt{LogitLens} (dig) & 5.9 & 6.7 & 10.1 & 13.5 & 45.4 & 93.3 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\FullRoPE{} \texttt{s4201}$^\star$}
+ & 6d ID DAS ($r=8$) & 20.8 & 15.0 & \textbf{39.2} & 35.0 & 34.2 & 26.7 & 12.5 & 5.0 \\
+ & 9d OOD DAS ($r=1$) & 20.4 & 16.7 & 18.5 & \textbf{25.9} & \textbf{25.9} & 18.5 & 7.4 & 1.9 \\
+ & 9d OOD DAS ($r=8$) & 20.4 & 22.2 & \textbf{33.3} & \textbf{33.3} & 31.5 & 27.8 & 20.4 & 11.1 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 96.3 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\FullRoPE{} \texttt{s4208}$^\star$}
+ & 6d ID DAS ($r=8$) & 19.2 & 22.5 & 19.2 & \textbf{43.3} & 35.8 & 28.3 & 18.3 & 10.0 \\
+ & 9d OOD DAS ($r=1$) & 20.0 & 20.0 & 20.0 & \textbf{26.7} & 23.3 & 13.3 & 3.3 & 0.0 \\
+ & 9d OOD DAS ($r=8$) & 20.0 & 23.3 & 21.7 & \textbf{51.7} & 30.0 & 23.3 & 15.0 & 10.0 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 0.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\FullRoPE{} \texttt{s4209}$^\star$}
+ & 6d ID DAS ($r=8$) & 16.7 & 16.7 & 30.0 & \textbf{35.8} & 33.3 & 22.5 & 10.8 & 3.3 \\
+ & 9d OOD DAS ($r=1$) & 18.3 & 20.0 & 15.0 & \textbf{25.0} & 20.0 & 13.3 & 8.3 & 5.0 \\
+ & 9d OOD DAS ($r=8$) & 20.0 & 23.3 & 31.7 & \textbf{35.0} & 26.7 & 25.0 & 25.0 & 13.3 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 98.3 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Stage~12 $2\times 2$ factorial L1--L8 DAS and \texttt{FullCopy} sweeps across all 6 new runs (\DfourH{} $-$SSMax and \FullRoPE{} $+$SSMax, \%).} Peak layer per DAS row is bolded. Note \DfourH{} $-$SSMax \texttt{s4209}$^\star$: removing Log-SSMax shifts readout onset one layer earlier (L5$\to$L4, \texttt{FullCopy} $9.3\%\to 100.0\%$) and shifts the pure 1D carry axis in exact lockstep to Layer~3 ($94.1\%$ $r=1$; $92.4\%$ $r=8$).}
+\label{tab:layers_2x2}
+\scriptsize
+\setlength{\tabcolsep}{4.3pt}
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+$2\times 2$ Control Run & Metric (\%) & L1 & L2 & L3 & L4 & L5 & L6 & L7 & L8 \\
+\midrule
+\multirow{4}{*}{\DfourH{} $-$SS \texttt{s4201}$^\star$}
+ & 6d ID DAS ($r=8$) & 17.5 & 23.3 & 30.0 & \textbf{80.0} & 45.0 & 32.5 & 12.5 & 6.7 \\
+ & 9d OOD DAS ($r=1$) & 22.9 & 22.0 & 15.2 & \textbf{68.6} & 21.2 & 16.1 & 3.4 & 0.8 \\
+ & 9d OOD DAS ($r=8$) & 23.7 & 26.3 & 34.8 & \textbf{83.9} & 50.9 & 33.0 & 12.7 & 8.5 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 19.5 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\DfourH{} $-$SS \texttt{s4208}$^\star$}
+ & 6d ID DAS ($r=8$) & 17.5 & 21.7 & 46.7 & \textbf{82.5} & 50.0 & 33.3 & 15.0 & 3.3 \\
+ & 9d OOD DAS ($r=1$) & 16.4 & 15.5 & 21.6 & \textbf{79.3} & 25.9 & 14.7 & 13.8 & 1.7 \\
+ & 9d OOD DAS ($r=8$) & 20.7 & 19.8 & 44.8 & \textbf{81.9} & 50.9 & 26.7 & 19.8 & 6.0 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.9 & 25.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\DfourH{} $-$SS \texttt{s4209}$^\star$}
+ & 6d ID DAS ($r=8$) & 21.7 & 20.0 & \textbf{90.0} & 65.8 & 50.8 & 30.8 & 12.5 & 10.0 \\
+ & 9d OOD DAS ($r=1$) & 19.5 & 18.6 & \textbf{94.1} & 22.0 & 27.1 & 12.7 & 8.5 & 2.5 \\
+ & 9d OOD DAS ($r=8$) & 18.6 & 19.5 & \textbf{92.4} & 75.4 & 55.1 & 28.8 & 14.4 & 9.3 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 9.3 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\FullRoPE{} $+$SS \texttt{s4201}$^\star$}
+ & 6d ID DAS ($r=8$) & 16.7 & 20.8 & \textbf{33.3} & 26.7 & 32.5 & 24.2 & 15.0 & 5.8 \\
+ & 9d OOD DAS ($r=1$) & 23.4 & 23.4 & 10.6 & 6.4 & 17.0 & 12.8 & 8.5 & 0.0 \\
+ & 9d OOD DAS ($r=8$) & 25.5 & 21.3 & \textbf{34.0} & 29.8 & 29.8 & 25.5 & 17.0 & 14.9 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\FullRoPE{} $+$SS \texttt{s4208}$^\star$}
+ & 6d ID DAS ($r=8$) & 18.3 & 22.5 & 34.2 & \textbf{50.8} & 40.8 & 31.7 & 26.7 & 5.8 \\
+ & 9d OOD DAS ($r=1$) & 18.0 & 18.0 & 21.3 & 24.6 & \textbf{31.1} & 18.0 & 8.2 & 0.0 \\
+ & 9d OOD DAS ($r=8$) & 18.0 & 22.9 & 24.6 & 37.7 & \textbf{42.6} & 32.8 & 18.0 & 8.2 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 0.0 & 100.0 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\midrule
+\multirow{4}{*}{\FullRoPE{} $+$SS \texttt{s4209}$^\star$}
+ & 6d ID DAS ($r=8$) & 20.0 & 18.3 & \textbf{38.3} & 35.0 & 31.7 & 25.0 & 14.2 & 7.5 \\
+ & 9d OOD DAS ($r=1$) & \textbf{26.7} & 23.3 & 21.7 & 16.7 & 20.0 & 20.0 & 6.7 & 0.0 \\
+ & 9d OOD DAS ($r=8$) & 25.0 & 18.3 & 13.3 & 23.3 & \textbf{33.3} & 26.7 & 16.7 & 6.7 \\
+ & 9d \texttt{FullCopy} & 0.0 & 0.0 & 5.0 & 98.3 & 100.0 & 100.0 & 100.0 & 100.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\FloatBarrier
+
+%======================================================================
+\section{Local Forensic Controls: Ablation, Propagated Carries, and Comparator Grid}
+\label{app:controls}
+%======================================================================
+
+\Cref{tab:local_controls} reports per-seed Layer~4 ablation (including $r=1$ and calibrated $262\text{k}$-token English overlap), both permuted-target and binary-shuffled DAS controls, and strictly beyond-7d column audits. \Cref{tab:forensic_v3} reports the zero-shot propagated-carry transfer, natural-manifold geometric alignment, multi-layer forced-clean-digit dissociation, and off-manifold forced-digit comparator summary across all three synced \DfourH{} checkpoints.
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Per-seed necessity ablation ($r=8$ and $r=1$), calibrated English PPL overlap, shuffled DAS controls, and strictly beyond-7d column audits (\DfourH{}, \%).} \texttt{Err (Rand)} is Layer~4 8D mean-ablation error vs.\ matched random 8D (in-sample $\mu$; disjoint out-of-sample $\mu$ gives $13.1/10.0/31.3\%$ on 6d, $13.1/15.1/25.6\%$ on 9d, $20.4/30.5/32.5\%$ on 12d with $297/298=99.7\%$ $\pm 1$ purity). \texttt{9d $r=1$ Err (Pur)} gives rank-1 ablation error and \% exact $\pm 1$ flips. \texttt{FW $\Delta$PPL} uses $512$ strided sequences ($262\text{k}$ tokens, out-of-sample $\mu$; clean PPL $23.13, 23.13, 23.20$): DAS 8D vs.\ 10 random 8D draws (mean) vs.\ Top-8 English PCA. \texttt{Shuf-Dig} is 10-way target-digit permutation (\texttt{Flip/Copy/Garb}); \texttt{Shuf-Bin} is true 50/50 binary carry-label permutation (\texttt{Flip/Garb}).}
+\label{tab:local_controls}
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+Seed$^\star$ & 6d Abl & 9d Abl & 12d Abl (c0/c1) & 9d $r=1$ & FW $\Delta$PPL (262k tok) & \multicolumn{2}{c}{Shuf-Dig ($r=8$)} & Shuf-Bin & 12d $j\ge 8$ \\
+\cmidrule(lr){7-8}
+ & Err (Rnd) & Err (Rnd) & Err ($n$) & Err (Pur) & DAS / 10-Rnd / Top8 & Flip/Cp & Garb & Flip/Garb & r8 / r1 ($n$) \\
+\midrule
+4201$^\star$ & 8.1 (0.0) & 11.2 (0.0) & 19.3 (29.0/8.1; 150) & 3.1 (100.0) & +1.38 / +1.06 / +51.4 & 21.9/16.0 & 45.4 & 33.6/1.7 & 65.3 / 61.2 (98) \\
+4208$^\star$ & 10.0 (0.0) & 11.2 (0.0) & 19.1 (22.5/15.7; 141) & 37.1 (67.8) & +1.76 / +0.97 / +70.8 & 33.1/8.5 & 29.7 & 43.2/0.0 & 67.5 / 24.6 (114) \\
+4209$^\star$ & 24.4 (0.0) & 26.9 (0.0) & 34.2 (39.7/28.6; 155) & 19.5 (100.0) & +0.99 / +0.93 / +54.2 & 34.2/0.8 & 0.8 & 54.2/0.0 & 100.0 / 100.0 (120) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{\textbf{Extended local forensic controls: propagated carries, natural-manifold alignment, multi-layer KV dissociation, and off-manifold comparator ($a_j+b_j-d_j \approx 4.5$).} \texttt{Prop-1} / \texttt{Prop-2}: zero-shot frozen 6d $Q_{\mathrm{das}}$ ($r=8$) on 9d pairs with 1 or 2 consecutive $a+b=9$ propagate columns prior to $j$ (0.0\% random control across all cells). \texttt{Cos(Q8,$\Delta\mu$)} / \texttt{Cos(Q1,$\Delta\mu$)}: principal-angle alignment with natural L4 difference-in-means carry direction (RMS random-projection reference $\sqrt{r/512} = 0.125 / 0.0442$; calibrated on 200 9d pairs \texttt{seed=909}). \texttt{1D $\Delta\mu$}: zero-optimization natural 1D mean-diff patch flip on disjoint 120-pair 9d split (\texttt{seed=1009}). \texttt{L3+L4 AR / Cln}: simultaneous multi-layer patch Free AR vs.\ Forced Clean Digit on 9d $m=2$. \texttt{Eq.2 $s_9$ ($d_j=0,3,5,8,9$)}: predicted $c_{j+1}=1$ (\%) when forcing digits $d_j$ at $a_j+b_j=9$ ($n=30$/seed; full grid in \Cref{fig:comparator}).}
+\label{tab:forensic_v3}
+\scriptsize
+\setlength{\tabcolsep}{2.1pt}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+Seed$^\star$ & 9d Prop-1 & 9d Prop-2 & 12d Prop-1 & Cos(Q8,$\Delta\mu$) & Cos(Q1,$\Delta\mu$) & 1D $\Delta\mu$ & L5--L8 KV & L3+L4 AR/Cln & $s_9$ ($d_j{=}0,3,5,8,9$) \\
+ & r8 (Same) & r8 (r1) & r8 (Same) & (RMS .125) & (RMS .044) & Patch 9d & Rel L2 ($K$) & 9d $m=2$ & Pred $c_{j+1}{=}1$ (\%) \\
+\midrule
+4201$^\star$ & 71.7 (92.4) & 70.0 (48.3) & 66.1 (94.6) & 0.838 & 0.854 & 38.7 & 0.43--0.71 & 75.8 / \textbf{0.0} & 100 / 87 / 53 / 0 / 0 \\
+4208$^\star$ & 67.2 (95.7) & 52.5 (24.2) & 59.1 (91.0) & 0.836 & 0.082 & 22.9 & 0.52--0.82 & 70.8 / \textbf{0.0} & 100 / 100 / 53 / 0 / 0 \\
+4209$^\star$ & \textbf{98.3} (100.0) & \textbf{100.0} (99.2) & \textbf{95.7} (100.0) & 0.836 & 0.813 & \textbf{91.6} & 0.43--0.97 & 99.0 / \textbf{0.0} & 100 / 100 / 70 / 0 / 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\FloatBarrier
+
+%======================================================================
+\section{Hyperparameters, Artifact Provenance, and Compute Ledger}
+\label{app:hyperparams}
+%======================================================================
+
+\paragraph{Model and optimization hyperparameters.}
+All 30M models use $L=8$ decoder layers, $d_{\mathrm{model}}=512$, $H=8$ heads ($d_h=64$), SwiGLU MLP ($d_{\mathrm{ff}}=1408$), RMSNorm, tied embeddings ($V=8{,}192$ BPE with forced single-digit tokens \texttt{0}--\texttt{9}), dropout $0.0$, context length $512$, batch size $100$ sequences ($15$ math + $85$ FineWeb-Edu $= 51{,}200$ tokens/step), $11{,}718$ optimizer steps ($600\text{M}$ tokens), fused AdamW ($\beta_1=0.9, \beta_2=0.95, \epsilon=10^{-8}$, weight decay $0.1$ on 2D weights excluding norms, embeddings, and Log-SSMax parameters), 5\% linear warmup ($585$ steps) to peak learning rate $6\times 10^{-4}$ with cosine decay to $6\times 10^{-5}$, and BF16 mixed precision with FP32 master weights. For \DfourH{}, Layers~1--2 use Digit-Masked Text RoPE ($\theta_{\mathrm{text}}=10{,}000$); Layers~3--8 Heads~1--4 use Modality-Isolated Digit-RoPE ($\theta_d=250$); Heads~5--8 use Global NoPE; all 8 layers apply per-head Log-SSMax ($s_h \in [0,2]$, initialized to $0.20$ in L1--L2 and $0.35$ in L3--L8, applied after RoPE); and the $\Z_{24}$ Fourier ring projects 24 sinusoidal features ($12$ harmonics divided by $\sqrt{12}$, noting $\sin(\pi p_d)\equiv 0$ at $\omega=12$) through a bias-free linear layer ($\R^{24\to 512}$, $12{,}288$ params) added only on digit tokens. In the $2\times 2$ factorial, \FullRoPE{} + LSD applies standard RoPE ($\theta=10{,}000$) on all 8 layers with no Fourier ring ($29{,}893{,}120$ params without Log-SSMax; $29{,}893{,}184$ with Log-SSMax), while \DfourH{} has $29{,}905{,}408$ params without Log-SSMax and $29{,}905{,}472$ with Log-SSMax (differing by the exact $64$ Log-SSMax scalars; bit-identical backbone initialization verified per seed).
+
+\paragraph{DAS optimization.}
+Each orthogonal basis $Q \in \R^{512\times r}$ is parameterized by an unconstrained matrix $A \in \R^{512\times r}$ with exact QR retraction $Q, R = \mathrm{qr}(A)$ (\texttt{torch.linalg.qr}) at every step, trained for 65 Adam steps ($\text{lr}=0.08$) minimizing counterfactual cross-entropy over $160$ anti-copy 6d ID pairs ($j\in\{2,3,4\}$) with frozen model weights, then frozen for all zero-shot evaluations ($120$ pairs/length for transfer and propagated-carry audits; $100$ pairs/setting for cascades).
+
+\paragraph{Cumulative cloud compute ledger and release inventory.}
+Total cloud compute across all 12 experimental stages on NVIDIA H100 80GB GPUs was \textbf{\$209.81} (historical 11-stage total \textbf{\$195.12} across stages $\$12.14$, $\$14.17$, $\$13.57$, $\$9.44$, $\$11.19$, $\$13.53$, $\$13.74$, $\$34.28$, $\$21.07$, $\$32.53$, and $\$19.46$, raw unrounded sum $\$195.1228$; plus Stage~12 $2\times 2$ Log-SSMax factorial \textbf{\$14.69}, raw $\$14.6894$ across $6{,}023\text{s}$ on $2\times$ H100 @ $\$8.78/\text{hr}$ = $\$2.45/\text{run}$, verified zero residual cloud pods/volumes; cumulative unrounded sum $\$209.8122$), averaging $\approx \$2.03\text{--}\$3.24$ per 30M 600M-token training and evaluation run. All local RTX~3060~Ti forensic controls (initial necessity/strict-OOD controls, unbroken FP64 verification, KV-divergence and multi-layer dissociation, logit-lens trajectories, propagated-carry audits, off-manifold comparator grids, binary-shuffled DAS, geometric alignment, and calibrated $262\text{k}$-token English overlap) executed in $220.4$ seconds total ($\$0$ cloud cost). The companion \texttt{v1.0.0} release is hosted at \href{https://github.com/kaicianflone/dual-clock-transformers}{\nolinkurl{github.com/kaicianflone/dual-clock-transformers}} (code, tokenizer, \texttt{Proc-FC} generators, DAS/figure/audit scripts, locked JSONs for all 12 $2\times 2$ runs, frozen 6d DAS bases, and SHA-256 manifests) and \href{https://huggingface.co/kfrancesco1/dual-clock-transformers}{\nolinkurl{huggingface.co/kfrancesco1/dual-clock-transformers}} (three lossless FP32 \texttt{Dual-Clock-D4H-30M} checkpoints \texttt{s4201}$^\star$, \texttt{s4208}$^\star$, \texttt{s4209}$^\star$ in \texttt{.safetensors} and \texttt{.pt} formats, verified bit-exact with $0.0$ max tensor difference, plus all 12 frozen 6d DAS bases). These three checkpoints support exact checkpoint reproduction; \FullRoPE{}, \DfourH{} $-$Log-SSMax, 10-seed, and earlier ablation weights were not synced locally and support script-level retraining reproducibility (subject to BF16 GPU nondeterminism).
+
+\end{document}

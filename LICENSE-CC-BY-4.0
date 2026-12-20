@@ -1,0 +1,38 @@
+Creative Commons Attribution 4.0 International Public License (CC BY 4.0)
+
+Copyright (c) 2026 Kai Cianflone
+
+The research manuscript (paper/main.tex, paper/Dual_Clock_Transformers_Preprint.pdf,
+paper/Dual_Clock_Transformers_arXiv_source.tar.gz), original figures (paper/figures/*),
+experimental summary and evaluation JSONs (paper/master_data.json, results/**), and
+research documentation (MODEL_CARD.md, REPRODUCIBILITY.md) in this repository are
+licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0).
+
+You are free to:
+  * Share — copy and redistribute the material in any medium or format for any purpose,
+    even commercially.
+  * Adapt — remix, transform, and build upon the material for any purpose, even
+    commercially.
+
+Under the following terms:
+  * Attribution — You must give appropriate credit (citing Kai Cianflone, "Dual-Clock
+    Transformers: Positional Symmetry and Length-Generalizing Causal Carry
+    Representations", December 2026), provide a link to the license, and indicate if
+    changes were made. You may do so in any reasonable manner, but not in any way that
+    suggests the licensor endorses you or your use.
+  * No additional restrictions — You may not apply legal terms or technological measures
+    that legally restrict others from doing anything the license permits.
+
+Full legal code: https://creativecommons.org/licenses/by/4.0/legalcode
+
+DISCLAIMER: These materials are provided "as is", without warranty of any kind, express
+or implied. See Section 5 of the CC BY 4.0 Legal Code for full warranty disclaimer and
+limitation of liability.
+
+NOTE ON DUAL LICENSING:
+  * Original source code, training/evaluation scripts, tokenizer artifacts (subject to
+    FineWeb-Edu ODC-BY 1.0 attribution in THIRD_PARTY_NOTICES.md), frozen DAS subspaces,
+    and released Dual-Clock-D4H-30M model weights are licensed under the Apache License,
+    Version 2.0 (see LICENSE).
+  * Third-party datasets and software dependencies retain their own respective licenses
+    (see THIRD_PARTY_NOTICES.md).
