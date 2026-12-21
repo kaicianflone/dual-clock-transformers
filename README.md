@@ -2,9 +2,11 @@
 
 **Positional Symmetry and Length-Generalizing Causal Carry Representations**
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25470761.svg)](https://doi.org/10.5281/zenodo.25470761)
+
 Two parameter-matched 30M Transformers can tie at `99.93%–99.99%` on 4–7 digit arithmetic while organizing the task into completely different internal circuits. Decoupling a digit-frozen linguistic clock from a per-operand numerical clock (`Dual-Clock D4H`, `+0.04%` parameters over standard `Full-RoPE`) roughly doubles causal carry controllability independently of Log-SSMax (`83.3%–84.2%` vs. `39.4%–40.8%`), yields an 8D Layer 4 carry subspace that transfers zero-shot from 6 digits to 9–16 digits, and keeps held-out English perplexity within `+0.84%` of `Full-RoPE + Log-SSMax` (compared to Pure NoPE's `+8.1%` penalty).
 
-*Independent research preprint by Kai Cianflone (`v1.0.0`, December 2026) · [Preprint PDF (26 pages)](paper/Dual_Clock_Transformers_Preprint.pdf) · [arXiv Source](paper/Dual_Clock_Transformers_arXiv_source.tar.gz) · [Checkpoints & DAS Bases (Hugging Face)](https://huggingface.co/kfrancesco1/dual-clock-transformers) · [Model Card](MODEL_CARD.md) · [Reproducibility](REPRODUCIBILITY.md)*
+*Independent research preprint by Kai Cianflone (`v1.0.0`, December 2026) · [Zenodo Preprint (DOI)](https://doi.org/10.5281/zenodo.25470761) · [Preprint PDF (26 pages)](paper/Dual_Clock_Transformers_Preprint.pdf) · [arXiv Source](paper/Dual_Clock_Transformers_arXiv_source.tar.gz) · [Checkpoints & DAS Bases (Hugging Face)](https://huggingface.co/kfrancesco1/dual-clock-transformers) · [Model Card](MODEL_CARD.md) · [Reproducibility](REPRODUCIBILITY.md)*
 
 ![Dual-Clock Transformers: 2x2 Language-Extrapolation Frontier and Three-Way Carry Propagation Dissociation](paper/figures/fig1_hero_dissociation_and_pareto.png)
 
@@ -165,11 +167,15 @@ See [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) for reproducing the `$0` local RT
 Machine-readable citation metadata is in [`CITATION.cff`](CITATION.cff):
 
 ```bibtex
-@article{cianflone2026dualclock,
-  title   = {Dual-Clock Transformers: Positional Symmetry and Length-Generalizing Causal Carry Representations},
-  author  = {Cianflone, Kai},
-  year    = {2026},
-  month   = dec,
-  note    = {Independent research preprint. Code: https://github.com/kaicianflone/dual-clock-transformers; Weights: https://huggingface.co/kfrancesco1/dual-clock-transformers}
+@misc{cianflone2026dualclock,
+  title     = {Dual-Clock Transformers: Positional Symmetry and Length-Generalizing Causal Carry Representations},
+  author    = {Cianflone, Kai},
+  year      = {2026},
+  month     = dec,
+  publisher = {Zenodo},
+  version   = {1.0.0},
+  doi       = {10.5281/zenodo.25470761},
+  url       = {https://doi.org/10.5281/zenodo.25470761},
+  note      = {Independent research preprint. Code: https://github.com/kaicianflone/dual-clock-transformers; Weights: https://huggingface.co/kfrancesco1/dual-clock-transformers}
 }
 ```

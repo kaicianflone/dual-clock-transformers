@@ -2,7 +2,7 @@
 
 **Architecture:** Dual-Clock Transformer with 4 Digit-RoPE Heads (`Dual-Clock D4H`)  
 **Release:** `v1.0.0` (December 2026) · **Author:** Kai Cianflone (Independent Researcher)  
-**Repositories:** [GitHub (`kaicianflone/dual-clock-transformers`)](https://github.com/kaicianflone/dual-clock-transformers) · [Hugging Face (`kfrancesco1/dual-clock-transformers`)](https://huggingface.co/kfrancesco1/dual-clock-transformers)
+**Preprint & Repositories:** [Zenodo Preprint (`10.5281/zenodo.25470761`)](https://doi.org/10.5281/zenodo.25470761) · [GitHub (`kaicianflone/dual-clock-transformers`)](https://github.com/kaicianflone/dual-clock-transformers) · [Hugging Face (`kfrancesco1/dual-clock-transformers`)](https://huggingface.co/kfrancesco1/dual-clock-transformers)
 
 ---
 

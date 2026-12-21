@@ -4,6 +4,14 @@ type: software
 title: "Dual-Clock Transformers: Positional Symmetry and Length-Generalizing Causal Carry Representations"
 version: "1.0.0"
 date-released: "2026-12-20"
+doi: "10.5281/zenodo.25470761"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25470761"
+    description: "Zenodo Preprint v1.0.0 (version DOI)"
+  - type: doi
+    value: "10.5281/zenodo.25470760"
+    description: "Zenodo Preprint (concept DOI, all versions)"
 license: Apache-2.0
 authors:
   - family-names: "Cianflone"
@@ -29,5 +37,9 @@ preferred-citation:
       affiliation: "Independent Researcher"
   year: 2026
   month: 12
+  version: "1.0.0"
+  doi: "10.5281/zenodo.25470761"
+  publisher:
+    name: "Zenodo"
   notes: "Independent research preprint. Code and weights licensed under Apache-2.0; manuscript, figures, and experimental artifacts licensed under CC-BY-4.0."
-  url: "https://github.com/kaicianflone/dual-clock-transformers"
+  url: "https://doi.org/10.5281/zenodo.25470761"
